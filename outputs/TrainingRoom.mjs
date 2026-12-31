@@ -15,7 +15,7 @@ const library=JSON.parse(read('library.json'))
 // Void Grub and Baron scenarios are only for match rehearsals. Weekly practice stays on the third dragon.
 const rivers=JSON.parse(read('rivers.json')),spots=JSON.parse(read('spots.json'))
 const findGame=id=>library.find(q=>q.id===id)||rivers.find(q=>q.id===id)
-const images=new Map()
+const images=new Map(),imageType=b=>b[0]===255?'image/jpeg':'image/png' // The hosted demo uses smaller JPEG icons.
 const champions=JSON.parse(readFileSync(new URL('../tools/champions.json',import.meta.url)))
 for(const {icon:k} of champions)if(existsSync(new URL('../work/icons/'+k+'.png',import.meta.url)))images.set(k,read('icons/'+k+'.png'))
 const map=read('art/map11.png'),M='data:image/png;base64,'+map.toString('base64')
@@ -35,7 +35,7 @@ function load(q,flip){
   won?.reverse()
  }
  const scene=q.id+'/'+Number(flip)
- const lesson={scene,goal:KINDS[q.kind||'dragon'],teams,spawn:q.spawn,side:flip?(q.side==='blue'?'red':'blue'):q.side,n:flip?2-q.n:q.n,patch:q.patch,league:q.league,N:order(q.N),C:order(q.C),I:order(q.icons).map(k=>'data:image/png;base64,'+images.get(k).toString('base64')),M,T,frame:F[0]}
+ const lesson={scene,goal:KINDS[q.kind||'dragon'],teams,spawn:q.spawn,side:flip?(q.side==='blue'?'red':'blue'):q.side,n:flip?2-q.n:q.n,patch:q.patch,league:q.league,N:order(q.N),C:order(q.C),I:order(q.icons).map(k=>'data:'+imageType(images.get(k))+';base64,'+images.get(k).toString('base64')),M,T,frame:F[0]}
  return {lesson,scene,F,events,take,won,start:q.sec,end:F.at(-1)[0]}
 }
 let game=load(library.find(q=>q.id==='3000378-2'),false)
@@ -61,6 +61,8 @@ const plans=Array(5).fill(null)
 // Seats played by REPS or by the coach, for trying a round without five people. These rounds never count as team evidence.
 let standins=Array(5).fill(false),coachSeat=null,rehearsal=saved?.rehearsal||null,ruleResults=[],before=null
 let round=(saved?.round||0)+1,routes=Array(5).fill(null),open=false,active=Array(5).fill(0),position=game.start,started=0
+// REPS_HOST is the public name of a room that runs on a server of its own.
+const hosted=process.env.REPS_HOST
 const link=process.env.REPS_PUBLIC||'http://'+(lan?ip:'127.0.0.1')+':'+port
 function playhead(){return Math.min(game.end,position+(started?(Date.now()-started)/1000*2:0))}
 const roles=['Top','Jungle','Mid','Bot','Support']
@@ -1439,14 +1441,15 @@ async function respond(req,res){
  res.setHeader('Cache-Control','no-store')
  res.setHeader('Referrer-Policy','no-referrer')
  res.setHeader('X-Frame-Options','DENY')
+ if(hosted)res.setHeader('X-Reps','1')
  const send=(status,value)=>{res.writeHead(status,{'Content-Type':'application/json'});res.end(JSON.stringify(value))}
- if(!['127.0.0.1:'+port,'localhost:'+port,...(lan?[ip+':'+port]:[])].includes(req.headers.host))return send(403,'Invalid host')
+ if(!['127.0.0.1:'+port,'localhost:'+port,...(lan?[ip+':'+port]:[]),...(hosted?[hosted]:[])].includes(req.headers.host))return send(403,'Invalid host')
  const pathname=req.url.split('?')[0],file=pages[pathname]
  if(file&&req.method==='GET'){
   res.writeHead(200,{'Content-Type':types[file.split('.').at(-1)]+'; charset=utf-8'})
   return res.end(readFileSync(new URL('ui/'+file,import.meta.url)))
  }
- if(req.url.startsWith('/icons/')&&images.has(req.url.slice(7))){res.writeHead(200,{'Content-Type':'image/png','Cache-Control':'private,max-age=86400'});return res.end(images.get(req.url.slice(7)))}
+ if(req.url.startsWith('/icons/')&&images.has(req.url.slice(7))){const icon=images.get(req.url.slice(7));res.writeHead(200,{'Content-Type':imageType(icon),'Cache-Control':'private,max-age=86400'});return res.end(icon)}
  if(req.url==='/map.png'){res.writeHead(200,{'Content-Type':'image/png','Cache-Control':'private,max-age=86400'});return res.end(map)}
  if(req.url==='/join'&&req.method==='POST'){
   const seat=tickets.indexOf(req.headers.authorization?.slice(7))
@@ -1620,7 +1623,7 @@ async function respond(req,res){
  const time=playhead()
  send(200,{id,playbook:roundRules.map(({text,note},i)=>({text,note,result:open?ruleResults[i]:undefined})),drill:id===-1&&activeDrill!==null?[activeDrill+1,session.queue.length]:undefined,scene:game.scene,round,open,time,playing:started>0&&time<game.end,locked:routes.map(Boolean),online:active.map(a=>Date.now()-a<5000),plans:open?plans:undefined,paths:open?routes:undefined,mine:id>=0?routes[id]:coachSeat!==null?routes[coachSeat]:undefined,as:id===-1?coachSeat:undefined,standins:open||id===-1?standins:undefined,before:open?before:undefined,rehearsal:id===-1&&rehearsal?{index:rehearsal.index,opponent:opponents.find(t=>t.id===prep.opponent)?.name}:undefined,practising:activeDrill!==null,links:id===-1?tickets.map(k=>k?link+'/#join-'+k:null):undefined,lan})
 }
-server.listen(port,lan?'0.0.0.0':'127.0.0.1',()=>{
+server.listen(port,lan||hosted?'0.0.0.0':'127.0.0.1',()=>{
  const url='http://127.0.0.1:'+port+'/home#'+coach
  writeFileSync(new URL('Coach.html',process.env.REPS_STATE?stateFolder:import.meta.url),'<meta charset=utf-8><title>REPS</title><a style="font:20px system-ui" href="'+url+'">Open the private coach room</a><script>location.replace('+JSON.stringify(url)+')</script>',{mode:0o600})
  console.log('REPS listening on '+port+'. Open Coach.html on this Mac.')

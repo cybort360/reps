@@ -8,7 +8,7 @@ REPS tests the plan before match day. Scout the opponent, draft the Fearless ser
 
 Built for Sky's The Limit 2026, Category 2 (League of Legends: macro scouting and draft management).
 
-**Live demo:** TODO add link. No account needed, and one person can play it because stand-ins fill the empty seats.
+**Live demo:** [reps-rehearsal.vercel.app](https://reps-rehearsal.vercel.app). No account needed, and one person can play it because stand-ins fill the empty seats.
 
 ## What it does
 
@@ -81,7 +81,9 @@ Run the tests with `npm test`. `npm run demo` starts the public version, which g
 | `outputs/ui/objectives.mjs` | The three fights: names, pits, scores |
 | `outputs/ui/qr.js` | QR codes, drawn in the browser so invite links stay private |
 | `outputs/ui/` | Pages, plain HTML and JavaScript |
-| `outputs/Demo.mjs` | One private room per visitor for the public demo |
+| `outputs/Demo.mjs` | One private room per visitor, on any always-on server |
+| `outputs/Vercel.mjs` | The live demo: one small Vercel server per room |
+| `outputs/front.mjs` | What both demos share |
 | `tools/build-data.mjs` | GRID event files to scenarios and drafts |
 
 MIT licensed. [NOTICE.md](NOTICE.md) lists the parts that belong to others, including Riot's required notice.

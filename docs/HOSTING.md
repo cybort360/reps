@@ -1,20 +1,37 @@
 # Putting the demo online
 
-`node outputs/Demo.mjs` serves the public home page (`outputs/ui/home.html`) and gives each visitor a private room with a sample LYON plan. A room uses roughly 140 MB of memory and closes after 30 idle minutes. `REPS_ROOMS` sets how many can be open at once (8 by default), so plan for 2 GB, or lower the limit on a smaller machine.
+The live demo runs on Vercel at [reps-rehearsal.vercel.app](https://reps-rehearsal.vercel.app).
 
-Use a host that runs a normal, always-on Node process or a container. Serverless platforms won't work, because rooms live in memory, and neither will running two copies behind a load balancer.
+## How it works on Vercel
 
-Vercel was tried on 31 December 2026. One visitor could finish a round, but with four at once most room requests failed, because Vercel spread them over several servers. `tools/build-vercel.mjs` packs the demo for it, with the match data inside a private function, but rooms need shared storage before that version is usable.
+A REPS room lives in one server's memory, and Vercel spreads visitors over many copies of a function. In the first version, about 9 in 10 room requests failed with four visitors at once.
 
-1. Build the data and images as the README describes. They aren't in git, so a host that deploys straight from GitHub won't have them. Deploy from your computer instead.
-2. Build the container from the project folder:
+So each visitor now gets a small server of their own, a [Vercel Sandbox](https://vercel.com/docs/sandbox). `outputs/Vercel.mjs` starts it, then passes requests to it. The room's address travels in a signed cookie, or in the invite link for players, so any copy of the function can find it.
 
-   ```bash
-   docker build -t reps .
-   ```
+- The match data sits in a private image that rooms start from. The public side has only pages, the map and champion icons.
+- Rooms can't reach the internet.
+- A room closes about 15 minutes after the coach's last open page, and always within 45 minutes. That's the limit on Vercel's free plan.
 
-3. Push it to a **private** registry only. The image contains GRID data.
-4. Run it with port 8080 exposed and HTTPS in front. The host must pass on `X-Forwarded-Proto` and the original `Host` header.
-5. Open `/health`; it should say `ok`. Then open the site in a private window and play a full round.
+The free plan allows 10 rooms at once and 420 GB-hours of memory a month, about 210 hours of open rooms. Past that, new rooms stop opening and nothing is billed.
 
-Keep it running until judging ends on 4 February 2027, then delete the service and the image.
+## Publishing a change
+
+Build the data and images as the README describes, on a Mac. Then:
+
+```bash
+vercel env pull .env.local
+```
+
+```bash
+node --env-file=.env.local tools/build-vercel.mjs && vercel deploy --prebuilt --prod
+```
+
+A new project also needs `vercel link` and a long random `REPS_SECRET` in its production settings. Don't connect the GitHub repository to Vercel: it has no match data, so an automatic deployment would replace the demo with a broken one.
+
+## After judging
+
+Judging ends on 3 February 2027. Delete the Vercel project after that, along with its sandbox snapshots, because they contain GRID data.
+
+## Another host
+
+`node outputs/Demo.mjs` does the same job on one always-on server. A room uses roughly 140 MB of memory and closes after 30 idle minutes. `REPS_ROOMS` sets how many can be open (8 by default), so plan for 2 GB. Run a single copy, put HTTPS in front, and pass on `X-Forwarded-Proto` and the original `Host` header. The `Dockerfile` builds a container for it, which must stay in a private registry because it contains GRID data. The container hasn't been test-built.
