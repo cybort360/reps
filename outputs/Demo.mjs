@@ -12,6 +12,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {pathToFileURL} from 'node:url'
 import {createServer} from 'node:net'
+import {pipeline} from 'node:stream'
 
 const port=Number(process.env.PORT||8080),limit=Number(process.env.REPS_ROOMS||8),idle=30*60000,rooms=new Map()
 const sample=readFileSync(new URL('../tools/sample-plan.json',import.meta.url),'utf8')
@@ -39,7 +40,7 @@ const home=()=>[200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'
 const types={css:'text/css',js:'text/javascript',mjs:'text/javascript',jpg:'image/jpeg',png:'image/png',svg:'image/svg+xml'}
 const asset=path=>path==='/map.png'?'../work/art/map11.png':/^\/icons\/[A-Za-z]+$/.test(path)?'../work'+path+'.png':/^\/ui\/(shots\/)?[a-z-]+\.(css|js|mjs|jpg|svg|png)$/.test(path)?'.'+path:null
 
-export default async function handler(req,res){
+async function handle(req,res){
  const reply=([status,headers,body])=>{res.writeHead(status,headers);res.end(body)}
  const path=req.url.split('?')[0],cookie=/(?:^|; )reps=([a-f0-9]{48})/.exec(req.headers.cookie||'')?.[1],guest=/(?:^|; )repsguest=([a-f0-9]{24})/.exec(req.headers.cookie||'')?.[1]
  const byInvite=code=>[...rooms.values()].find(r=>r.coach&&r.invite===code),own=rooms.get(cookie),room=byInvite(guest)||own
@@ -72,14 +73,18 @@ export default async function handler(req,res){
  room.used=Date.now()
  const html=req.method==='GET'&&/^\/[a-z]*$/.test(path)&&(req.headers.accept||'').includes('text/html')
  if(path==='/demo'){if(!own?.coach||own!==room)return reply(home());res.writeHead(303,{Location:'/scout#'+own.coach});return res.end()}
- const {cookie:_,...headers}=req.headers
+ // Only what a room needs. Passing on headers such as Trailer lets one bad request stop every room.
+ const headers=Object.fromEntries(['authorization','accept','content-type','content-length'].flatMap(k=>req.headers[k]===undefined?[]:[[k,req.headers[k]]]))
  const up=http.request({host:'127.0.0.1',port:room.port,path:req.url,method:req.method,headers:{...headers,host:'127.0.0.1:'+room.port}},from=>{
-  if(!html){res.writeHead(from.statusCode,from.headers);return from.pipe(res)}
+  if(!html){res.writeHead(from.statusCode,from.headers);return pipeline(from,res,()=>{})}
   // A page opened without its private key goes back to the home page or the visitor's own room.
-  const {'content-length':__,...rest}=from.headers;res.writeHead(from.statusCode,rest);from.pipe(res,{end:false});from.on('end',()=>res.end('<script>setInterval(()=>fetch("/health"+(document.hidden?"":"?seen")).catch(()=>{}),60000);if(!location.hash)location.replace("'+(path==='/'?'/home':'/demo')+'")</script>'))
+  const {'content-length':__,...rest}=from.headers;res.writeHead(from.statusCode,rest);from.on('error',()=>res.destroy());from.pipe(res,{end:false});from.on('end',()=>res.end('<script>setInterval(()=>fetch("/health"+(document.hidden?"":"?seen")).catch(()=>{}),60000);if(!location.hash)location.replace("'+(path==='/'?'/home':'/demo')+'")</script>'))
  })
  up.on('error',()=>{if(!res.headersSent)reply(page(502,'This room has closed','Open a new one to continue.',start));else res.destroy()})
- req.pipe(up)
+ pipeline(req,up,()=>{})
+}
+export default function handler(req,res){
+ return handle(req,res).catch(e=>{console.error(e.message);if(res.headersSent)res.destroy();else{res.writeHead(500);res.end()}})
 }
 // Vercel imports the handler. Everywhere else this file is the server.
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)http.createServer(handler).listen(port,()=>console.log('REPS demo on port '+port))

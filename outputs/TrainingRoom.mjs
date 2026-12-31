@@ -1429,7 +1429,13 @@ function fillSeats(keep,only=[0,1,2,3,4]){
  }
 }
 
-const server=http.createServer(async(req,res)=>{
+const server=http.createServer((req,res)=>respond(req,res).catch(e=>{
+ // A player closing the tab mid-send lands here. It must not take the room down with it.
+ if(!req.aborted)console.error(e)
+ if(res.headersSent||req.aborted)return res.destroy()
+ res.writeHead(500,{'Content-Type':'application/json'});res.end('"Something went wrong. Try again."')
+}))
+async function respond(req,res){
  res.setHeader('Cache-Control','no-store')
  res.setHeader('Referrer-Policy','no-referrer')
  res.setHeader('X-Frame-Options','DENY')
@@ -1613,7 +1619,7 @@ const server=http.createServer(async(req,res)=>{
  }
  const time=playhead()
  send(200,{id,playbook:roundRules.map(({text,note},i)=>({text,note,result:open?ruleResults[i]:undefined})),drill:id===-1&&activeDrill!==null?[activeDrill+1,session.queue.length]:undefined,scene:game.scene,round,open,time,playing:started>0&&time<game.end,locked:routes.map(Boolean),online:active.map(a=>Date.now()-a<5000),plans:open?plans:undefined,paths:open?routes:undefined,mine:id>=0?routes[id]:coachSeat!==null?routes[coachSeat]:undefined,as:id===-1?coachSeat:undefined,standins:open||id===-1?standins:undefined,before:open?before:undefined,rehearsal:id===-1&&rehearsal?{index:rehearsal.index,opponent:opponents.find(t=>t.id===prep.opponent)?.name}:undefined,practising:activeDrill!==null,links:id===-1?tickets.map(k=>k?link+'/#join-'+k:null):undefined,lan})
-})
+}
 server.listen(port,lan?'0.0.0.0':'127.0.0.1',()=>{
  const url='http://127.0.0.1:'+port+'/home#'+coach
  writeFileSync(new URL('Coach.html',process.env.REPS_STATE?stateFolder:import.meta.url),'<meta charset=utf-8><title>REPS</title><a style="font:20px system-ui" href="'+url+'">Open the private coach room</a><script>location.replace('+JSON.stringify(url)+')</script>',{mode:0o600})
