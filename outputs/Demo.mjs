@@ -69,19 +69,21 @@ async function handle(req,res){
    res.writeHead(303,{'Set-Cookie':['reps='+id+tail+'; Max-Age=86400','repsguest='+tail+'; Max-Age=0'],Location:'/scout#'+rooms.get(id).coach});return res.end()
   }catch(e){console.error(e.message);return reply(page(500,'The room did not open','Something went wrong while starting it. Try again.',start))}
  }
+ if(!['GET','HEAD','POST'].includes(req.method))return reply([405,{Allow:'GET, HEAD, POST'},''])
  if(!room?.coach)return reply(req.headers.authorization?[410,{'Content-Type':'application/json'},JSON.stringify('This demo room has closed. Select the REPS logo to open a new one.')]:home())
  room.used=Date.now()
  const html=req.method==='GET'&&/^\/[a-z]*$/.test(path)&&(req.headers.accept||'').includes('text/html')
  if(path==='/demo'){if(!own?.coach||own!==room)return reply(home());res.writeHead(303,{Location:'/scout#'+own.coach});return res.end()}
  // Only what a room needs. Passing on headers such as Trailer lets one bad request stop every room.
- const headers=Object.fromEntries(['authorization','accept','content-type','content-length'].flatMap(k=>req.headers[k]===undefined?[]:[[k,req.headers[k]]]))
- const up=http.request({host:'127.0.0.1',port:room.port,path:req.url,method:req.method,headers:{...headers,host:'127.0.0.1:'+room.port}},from=>{
+ const headers=Object.fromEntries(['authorization','accept',...(req.method==='POST'?['content-type','content-length']:[])].flatMap(k=>req.headers[k]===undefined?[]:[[k,req.headers[k]]]))
+ const up=http.request({agent:false,host:'127.0.0.1',port:room.port,path:req.url,method:req.method,headers:{...headers,host:'127.0.0.1:'+room.port}},from=>{
   if(!html){res.writeHead(from.statusCode,from.headers);return pipeline(from,res,()=>{})}
   // A page opened without its private key goes back to the home page or the visitor's own room.
   const {'content-length':__,...rest}=from.headers;res.writeHead(from.statusCode,rest);from.on('error',()=>res.destroy());from.pipe(res,{end:false});from.on('end',()=>res.end('<script>setInterval(()=>fetch("/health"+(document.hidden?"":"?seen")).catch(()=>{}),60000);if(!location.hash)location.replace("'+(path==='/'?'/home':'/demo')+'")</script>'))
  })
  up.on('error',()=>{if(!res.headersSent)reply(page(502,'This room has closed','Open a new one to continue.',start));else res.destroy()})
- pipeline(req,up,()=>{})
+ // Only POST carries a body. Sent on any other method it could reach the room as a second, hidden request.
+ if(req.method==='POST')pipeline(req,up,()=>{});else{req.resume();up.end()}
 }
 export default function handler(req,res){
  return handle(req,res).catch(e=>{console.error(e.message);if(res.headersSent)res.destroy();else{res.writeHead(500);res.end()}})
