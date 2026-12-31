@@ -1,0 +1,48 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>REPS: Match brief</title>
+<link rel=icon href=/ui/favicon.svg type=image/svg+xml><link rel="alternate icon" href=/ui/favicon.png><link rel=apple-touch-icon href=/ui/favicon.png><link rel=stylesheet href=/ui/app.css><link rel=stylesheet href=/ui/icons.css>
+<header class=top></header>
+<div class=page><nav class=sub aria-label="Match prep"></nav><p id=error role=alert></p>
+<div class="row briefbar" id=bar hidden><p>A summary for the team room. Your browser can also save it as a PDF.</p><button id=copy data-i=copy class=push>Copy as text</button><button id=print data-i=save class=primary>Print</button></div>
+<main id=sheet class=sheet hidden></main></div>
+<script src=/ui/shell.js></script><script src=/ui/prep.js></script>
+<script type=module>
+import {ORDER,ROLES,lineup,picks,teamAt} from '/ui/draft-rules.mjs'
+import {KINDS,score} from '/ui/objectives.mjs'
+import {agreement,settle,threads} from '/ui/runs.mjs'
+shell('coach','prep','Coach');prepTabs('play')
+let data,games,done
+const title=r=>'Game '+(r.index+1)+', '+KINDS[r.kind||'dragon'].name+' ('+score(r.kind||'dragon',r.n).replace(/^[DG]/,c=>c.toLowerCase())+')'
+const call=r=>r.calls.every(c=>c===r.calls[0])?(r.calls[0]==='contest'?'All five contest':'All five concede'):''
+const bans=(g,team)=>g.slots.filter((c,i)=>c&&ORDER[i].ban&&teamAt(g,i)===team)
+// What that player played most in real games without the champion we ban, whatever this draft says.
+const replies=g=>data.bans[1].targets.filter(x=>x.instead.length&&bans(g,0).includes(x.c)).slice(0,3).map(x=>'Without '+x.c+', '+x.player+' most often played '+x.instead.slice(0,3).map(y=>y.c+' '+y.n).join(', ')+' ('+plural(x.without,'game')+')')
+const banLine=g=>{const a=bans(g,0),b=bans(g,1);return [a.length?'Cloud9 bans '+a.join(', '):'',b.length?data.name+' bans '+b.join(', '):''].filter(Boolean).join('. ')}
+const alone=r=>r.standins?' (stand-in round)':''
+function draw(){
+ const p=data.plan,today=new Date().toLocaleDateString('en-GB',{day:'numeric',month:'long',year:'numeric'})
+ const line=(l,name)=>'<div class=briefline><strong>'+esc(name)+'</strong>'+l.map((c,i)=>'<span>'+(c?face(c)+esc(c):'<i>Open</i>')+'<small>'+ROLES[i]+'</small></span>').join('')+'</div>'
+ $('sheet').innerHTML='<header><h1>Cloud9 vs '+esc(data.name)+'</h1><p>Best of '+p.format+'. Printed '+today+'.</p></header>'+
+  '<section><h2>What to plan for</h2><ul>'+data.them.claims.map(c=>'<li><b>'+c.n+' of '+c.of+'</b><span><strong>'+esc(c.text)+'.</strong> '+esc(c.plan)+'</span></li>').join('')+'</ul></section>'+
+  '<section><h2>Drafts</h2>'+(games.map(({g,k,ours,theirs})=>'<div class=briefgame><h3>Game '+(k+1)+'<small>'+(g.ours?'First':'Second')+' pick, '+g.side+' side</small></h3>'+line(ours,'Cloud9')+line(theirs,data.name)+(banLine(g)?'<p>'+esc(banLine(g))+'.</p>':'')+replies(g).map(x=>'<p>'+esc(x)+'.</p>').join('')+'</div>').join('')||'<p>No game is drafted yet.</p>')+'</section>'+
+  '<div class=briefcols><section><h2>Settled</h2>'+(done.filter(t=>!settle(t.last).length).map(t=>'<p><strong>'+title(t.last)+'</strong><br>'+call(t.last)+'.'+alone(t.last)+'</p>').join('')||'<p>Nothing yet.</p>')+'</section>'+
+  '<section><h2>Still to settle</h2>'+(done.filter(t=>settle(t.last).length).map(t=>'<p><strong>'+title(t.last)+'</strong>'+alone(t.last)+'<br>'+settle(t.last).map(esc).join('<br>')+'</p>').join('')||(done.length?'<p>Nothing open.</p>':'<p>Rehearse a game to fill this in.</p>'))+'</section></div>'+
+  '<footer>What to plan for uses their last '+data.them.games+' official games. Ban counts use their last '+data.bans[1].games+'.</footer>'
+}
+function text(){
+ const p=data.plan,out=['Cloud9 vs '+data.name+', best of '+p.format,'','What to plan for:',...data.them.claims.map(c=>'- '+c.text+' ('+c.n+' of '+c.of+'). '+c.plan)]
+ for(const {g,k,ours,theirs} of games)out.push('','Game '+(k+1)+': '+(g.ours?'first':'second')+' pick, '+g.side+' side','Cloud9: '+ours.map(c=>c||'open').join(', '),data.name+': '+theirs.map(c=>c||'open').join(', '),...(banLine(g)?[banLine(g)+'.']:[]),...replies(g).map(x=>x+'.'))
+ const settled=done.filter(t=>!settle(t.last).length),open=done.filter(t=>settle(t.last).length)
+ if(settled.length)out.push('','Settled:',...settled.map(t=>'- '+title(t.last)+': '+call(t.last)+alone(t.last)))
+ if(open.length)out.push('','Still to settle:',...open.flatMap(t=>settle(t.last).map(x=>'- '+title(t.last)+': '+x+alone(t.last))))
+ return out.join('\n')
+}
+$('print').onclick=()=>print()
+$('copy').onclick=async()=>{const ok=await copyText(text());$('copy').textContent=ok?'Copied':'Could not copy';setTimeout(()=>$('copy').textContent='Copy as text',2500)}
+try{
+ data=await api('draft-data');icons=Object.fromEntries(data.champions.map(c=>[c.name,c.icon]))
+ if(!data.plan)throw Error('Plan a match first. Choose an opponent to start.')
+ const usage=Object.fromEntries(data.champions.map(c=>[c.name,c.use]))
+ games=data.plan.games.map((g,k)=>({g,k,ours:lineup(g,0,usage),theirs:lineup(g,1,usage)})).filter(x=>x.g.slots.some(Boolean))
+ done=threads(data.plan.runs);$('bar').hidden=$('sheet').hidden=false;draw()
+}catch(e){fail(e)}
+</script></html>

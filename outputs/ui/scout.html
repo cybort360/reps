@@ -1,0 +1,81 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>REPS: Opponent</title>
+<link rel=icon href=/ui/favicon.svg type=image/svg+xml><link rel="alternate icon" href=/ui/favicon.png><link rel=apple-touch-icon href=/ui/favicon.png><link rel=stylesheet href=/ui/app.css><link rel=stylesheet href=/ui/icons.css>
+<header class=top></header>
+<div class=page><nav class=sub aria-label="Match prep"></nav><p id=error role=alert></p>
+<div class=row><h1 id=name>Opponent</h1><div class="row push"><select id=team aria-label=Team></select><select id=games aria-label="Games counted"><option value=10>Last 10 games</option><option value=20 selected>Last 20 games</option><option value=40>Last 40 games</option></select></div></div>
+<p class=lede id=sample></p>
+<main id=app hidden>
+<div class="split wide"><section><h2>What to plan for</h2><div id=claims></div></section>
+<aside class=scenario><h2 id=planTitle></h2><p id=planText style="margin:.4rem 0 1rem"></p><div id=format class=row><input type=hidden id=length value=5><div class=seg data-for=length><button data-value=3 aria-pressed=false>Best of 3</button><button data-value=5 aria-pressed=true>Best of 5</button></div></div><button id=plan data-i=draft class=primary></button><h3 style="margin-top:1.2rem">First objectives</h3><div id=objectives></div></aside></div>
+<section class=block id=stand><h2 id=standTitle></h2><p id=standNote></p>
+<div class=filters><input type=hidden id=fight value=dragon><div class=seg data-for=fight><button data-value=dragon aria-pressed=true>Third dragon</button><button data-value=grubs aria-pressed=false>Void Grubs</button><button data-value=baron aria-pressed=false>First Baron</button></div><input type=hidden id=from value=all><div class=seg data-for=from><button data-value=all aria-pressed=true>Both sides</button><button data-value=blue aria-pressed=false>Blue side</button><button data-value=red aria-pressed=false>Red side</button></div></div>
+<div class=standing><canvas id=heat width=1200 height=1200 role=img aria-label="Where they stood"></canvas><div><h3 id=pitTitle></h3><p class=cap>Click a player to see only their spots.</p><div id=presence></div><p id=standAsk></p></div></div></section>
+<section class=block><h2>Champions by role</h2><p>Games played, with wins. Roles are estimated from lane position.</p><div id=roles class=fives></div></section>
+<section class="block two"><div><h2 id=bansTitle></h2><div id=bans class=chips></div></div><div><h2 id=againstTitle></h2><div id=against class=chips></div></div></section>
+<section class=block><h2>How the draft shifts in a series</h2><p>Fearless removes every played champion for both teams, so later games show the depth of each pool.</p><div id=stages class=threes></div></section>
+</main></div>
+<script src=/ui/shell.js></script><script src=/ui/prep.js></script><script src=/ui/heat.js></script>
+<script type=module>
+import {KINDS,NEAR} from '/ui/objectives.mjs'
+shell('coach','prep','Coach');prepTabs('show')
+let data,where,only=-1
+const field=new Image();field.src='/map.png';field.onload=()=>where&&drawHeat()
+const tones=['#7ddaff','#a0ed88','#d6a4ff','#ffcb66','#53ead5']
+const bar=(n,of)=>'<span class=bar><i style="width:'+(of?n/of*100:0)+'%"></i></span>'
+function draw(){
+ const s=data.scout,mine=s.id==='47351'
+ $('app').hidden=false;$('name').textContent=s.name;$('team').value=s.id
+ $('sample').textContent=plural(s.games,'game')+' in '+s.series+' series, '+day(s.from)+' to '+day(s.to)+'. Won '+s.wins+' and lost '+(s.games-s.wins)+'.'+(s.games<10?' This is a small sample, so treat every pattern as a hint.':'')
+ $('claims').innerHTML=s.claims.map(c=>'<div class=claim><b>'+c.n+'<span> of '+c.of+'</span></b><div><h3>'+esc(c.text)+'</h3><p>'+esc(c.plan)+'</p><details><summary>Show the games</summary><small>'+c.ids.map(id=>{const g=s.log.find(x=>x.id===id);return esc(day(g.date)+', game '+g.g+' vs '+g.vs+', '+(g.won?'won':'lost'))}).join('<br>')+'</small></details></div></div>').join('')||'<p>Too few games to call anything a pattern. Use the champion lists below.</p>'
+ $('objectives').innerHTML=[['First dragon',s.objectives.dragon],['First Void Grub',s.objectives.grub],['First Rift Herald',s.objectives.herald],['First tower',s.objectives.tower],['Third dragon',s.third]].map(([label,o])=>'<div class=meter><span>'+label+'</span>'+bar(o.n,o.of)+'<strong>'+o.n+' of '+o.of+'</strong></div>').join('')
+ $('roles').innerHTML=s.roles.map((list,i)=>'<div><h3>'+['Top','Jungle','Mid','Bot','Support'][i]+'</h3><small>'+esc(s.roster[i])+'</small>'+list.slice(0,6).map(x=>'<div class=champ>'+face(x.c)+'<span>'+esc(x.c)+(x.by!==s.roster[i]?'<small>'+esc(x.by)+'</small>':'')+'</span><strong>'+x.n+'<small>'+x.w+' won</small></strong></div>').join('')+(list.length>6?'<small>'+plural(list.length-6,'more pick','more picks')+'</small>':'')+'</div>').join('')
+ const chips=(list,of)=>list.slice(0,10).map(x=>'<span class=chip>'+face(x.c)+'<span>'+esc(x.c)+'<small>'+x.n+' of '+of+'</small></span></span>').join('')
+ $('bansTitle').textContent='What '+s.name+' bans';$('againstTitle').textContent='What teams ban against '+s.name
+ $('bans').innerHTML=chips(s.bans,s.games);$('against').innerHTML=chips(s.against,s.games)
+ $('stages').innerHTML=s.stages.map((g,i)=>'<div><h3>'+['Game 1','Game 2','Game 3 and later'][i]+'</h3><small>'+(g.n?plural(g.n,'game')+', '+g.w+' won':'No games in this sample')+'</small>'+(g.n?'<div class=cap>Most picked</div><div class=chips>'+chips(g.picks.slice(0,5),g.n)+'</div><div class=cap>Most banned by them</div><div class=chips>'+chips(g.bans.slice(0,4),g.n)+'</div>':'')+'</div>').join('')
+ const current=data.plan&&data.teams.find(t=>t.id===data.plan.opponent),same=current?.id===s.id
+ $('format').hidden=same||mine
+ $('planTitle').textContent=mine?'Self-scouting':same?'Your match plan':'Prepare for '+s.name
+ $('planText').textContent=mine?'This is what opponents can see about Cloud9. Pick another team to plan a series.':same?'Best of '+data.plan.format+' against '+s.name+' is in progress.':current?'You already have a plan against '+current.name+'. Starting a new one replaces it.':'Draft the series, then rehearse it on real games.'
+ $('plan').hidden=mine;$('plan').textContent=same?'Open the draft board':'Plan this series'
+ $('plan').onclick=async()=>{
+  if(same)return location.href='/draft#'+key
+  if(current&&!await ask('Replace the plan against '+current.name+'?','Its drafts and rehearsal results are deleted.','Start a new plan'))return
+  $('plan').disabled=true
+  try{await api('state',{action:'prepNew',round:data.round,previous:data.plan?.id??null,opponent:s.id,format:+$('length').value});location.href='/draft#'+key}catch(e){fail(e)}finally{$('plan').disabled=false}
+ }
+}
+const when={dragon:'as the third dragon spawned',grubs:'as the first Void Grubs spawned',baron:'15 seconds before the first Baron fell'}
+function drawHeat(){
+ const kind=$('fight').value,from=$('from').value,games=where.games.filter(g=>from==='all'||g.side===from),{pit,it}=KINDS[kind],ctx=$('heat').getContext('2d')
+ const near=p=>Math.hypot(p[0]-pit[0],p[1]-pit[1])<=NEAR,rows=where.roster.map((name,j)=>{const at=games.flatMap(g=>g.at[j]?[g.at[j]]:[]);return {name,j,at,n:at.filter(near).length}})
+ $('standTitle').textContent='Where '+where.name+' stands for '+(kind==='dragon'?'the third dragon':it)
+ $('standNote').textContent=games.length?plural(games.length,'game')+', each dot is one player '+when[kind]+'.'+(games.length<8?' Few games, so read this as a hint.':''):'No recorded games from this side in the sample.'
+ ctx.clearRect(0,0,1200,1200);ctx.globalAlpha=.55;if(field.complete)ctx.drawImage(field,0,0,1200,1200);ctx.globalAlpha=1
+ ctx.beginPath();ctx.arc(...pit,NEAR,0,7);ctx.setLineDash([12,12]);ctx.lineWidth=4;ctx.strokeStyle='#f6c869';ctx.stroke();ctx.setLineDash([])
+ for(const r of rows)if(only<0||only===r.j)heat(ctx,r.at,tones[r.j])
+ for(const r of rows)if(only<0||only===r.j)heatLabel(ctx,r.at,r.name,tones[r.j])
+ $('pitTitle').textContent='Close enough to join, inside the dashed ring'
+ $('presence').innerHTML=rows.map(r=>'<button class=meter data-only='+r.j+' aria-pressed='+(only===r.j)+' style="--sky:'+tones[r.j]+'"><span>'+esc(r.name)+'</span>'+bar(r.n,r.at.length)+'<strong>'+r.n+' of '+r.at.length+'</strong></button>').join('')
+ const away=rows.filter(r=>r.at.length>=5&&r.n/r.at.length<=.4).sort((a,b)=>a.n/a.at.length-b.n/b.at.length)[0]
+ $('standAsk').textContent=away?away.name+' was elsewhere in '+(away.at.length-away.n)+' of '+away.at.length+'. Decide who watches '+away.name+' while you set up.':games.length>=5?'Nobody is usually missing. Expect all five.':''
+}
+async function stand(){
+ const want=[data.scout.id,$('games').value,$('fight').value].join();const v=await api('spots?team='+data.scout.id+'&games='+$('games').value+'&kind='+$('fight').value)
+ if(want===[data.scout.id,$('games').value,$('fight').value].join()){where=v;drawHeat()}
+}
+$('fight').onchange=()=>stand().catch(fail);$('from').onchange=drawHeat
+$('presence').onclick=e=>{const b=e.target.closest('[data-only]');if(b){only=only===+b.dataset.only?-1:+b.dataset.only;drawHeat()}}
+async function load(team){
+ $('error').textContent=''
+ data=await api('prep?games='+$('games').value+(team?'&team='+team:''))
+ if(!$('team').options.length){
+  const order=['LCS','LTA North','LCK','LEC','LTA South'],rank=l=>(order.indexOf(l)+1)||9
+  for(const league of [...new Set(data.teams.map(t=>t.league))].sort((a,b)=>rank(a)-rank(b))){const g=document.createElement('optgroup');g.label=league;for(const t of data.teams.filter(t=>t.league===league))g.append(new Option(t.name+' ('+t.games+')',t.id));$('team').append(g)}
+ }
+ if(!data.scout)return load((data.teams.find(t=>t.name==='LYON')||data.teams[0]).id)
+ only=-1;draw();await stand()
+}
+$('team').onchange=$('games').onchange=()=>load($('team').value).catch(fail)
+api('champions').then(list=>{icons=Object.fromEntries(list.map(c=>[c.name,c.icon]));return load()}).catch(fail)
+</script></html>

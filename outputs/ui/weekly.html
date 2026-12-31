@@ -1,0 +1,202 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>REPS: Review</title>
+<link rel=icon href=/ui/favicon.svg type=image/svg+xml><link rel="alternate icon" href=/ui/favicon.png><link rel=apple-touch-icon href=/ui/favicon.png><link rel=stylesheet href=/ui/app.css><link rel=stylesheet href=/ui/icons.css>
+<header class=top></header>
+<div class=page><div class=sub></div><div class=row><h1>This week</h1><select id=date class=push aria-label="Week"></select><button id=refresh data-i=refresh>Refresh</button><button id=save data-i=save disabled>Save report</button></div>
+<p id=period role=status>Loading completed rounds…</p><p role=alert id=error></p>
+<main id=content hidden>
+<div id=counts class=stats></div>
+<section id=plan class=block><div class=row><h2 id=next></h2><button id=resetPlan data-i=undo hidden>Back to automatic plan</button><button class="push primary" id=launch data-i=practice>Build this session</button></div>
+<p><strong id=target></strong> <span id=reason></span></p><div class=drills id=drills></div></section>
+<section id=follow class=block><div class=row><h2>Did last week’s practice stick?</h2><strong id=adviceCount class="push muted"></strong></div>
+<p id=adviceWeek></p><div id=adviceRows></div>
+<div class=row style="margin-top:1.6rem"><h3>Finished team drills</h3><strong class="push muted" id=followStats></strong></div><p id=followTitle></p><div id=followRows></div><p id=unknown></p>
+<details id=thisBlock hidden><summary>Early results from this week’s drills</summary><div id=early></div></details></section>
+<section id=carry class=block><div class=row><h2>From solo to team practice</h2><strong class="push muted" id=carryCount></strong></div><p>Whether decisions players fixed alone hold up with the team, over eight weeks.</p><div id=carryRows></div></section>
+<div class="two block"><section class=list><h2>Team rules</h2><div id=rules></div></section><section class=list><h2>Disagreements that came back</h2><div id=repeats></div></section></div>
+<details class=help><summary>How these results are counted</summary><p><b>Fresh games only.</b> A follow-up counts the first team reveal of a game nobody has revealed before, with the same players in the same roles. Retries, side swaps, solo attempts and coached drills never count.</p><p><b>Holding</b> means two passes in a row. <b>Returned</b> means the latest game missed. <b>Mixed</b> means one pass since a miss.</p><p><b>Sticking</b> means a rule is met in at least 80% of three or more games. Below that, two misses put it first in practice. Skipped checks stay out of every rate.</p><p>Solo routes, scores and individual attempts stay private to the player. Coaches see only priorities and corrections by role.</p></details>
+</main></div>
+<script src=/ui/shell.js></script>
+<script>
+shell('coach','review','Coach')
+const $=id=>document.getElementById(id),key=location.hash.slice(1),escapeText=x=>String(x).replaceAll('&','&amp;').replaceAll('<','&lt;')
+const date=(d,days=0)=>new Date(Date.parse(d)+days*86400000).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'})
+const range=d=>date(d)+' to '+date(d,6)
+const clock=s=>Math.floor(s/60)+':'+String(s%60).padStart(2,'0')
+const pct=(n,d)=>d?Math.round(100*n/d)+'%':'No data'
+const score=v=>v.n?v.met+' of '+v.n+' met':'No scored games'
+const game=e=>escapeText(e.teams.join(' vs '))+', '+e.game
+let data,seq=0
+reviewTabs('week')
+function card(name,value,detail){return '<article><strong>'+name+'</strong><b>'+value+'</b><small>'+detail+'</small></article>'}
+function rule(r){
+ const tone=r.status==='Sticking'?'good':r.status==='Needs practice'?'bad':'sky'
+ return '<details><summary><strong class="'+tone+'">'+r.status+'</strong>'+(r.active?'':' · Archived')+'<span>'+escapeText(r.title)+'</span>'+score(r.now)+'<span>Prior week · '+score(r.prev)+' · Skips this week '+r.now.skips+'</span></summary>'+
+ r.now.examples.map(e=>'<p><b class="'+(e.pass?'good':'bad')+'">'+(e.pass?'Met':'Missed')+'</b> · '+game(e)+'<br>'+escapeText(e.why)+'</p>').join('')+
+ (r.active?'<p><button data-i=practice data-rule="'+r.id+'">Practice this</button></p>':'')+'</details>'
+}
+function pattern(p){
+ const ids=p.key.split(':')[1]||'01234'
+ return '<details><summary>'+escapeText(p.title)+'<span class=sky>'+(p.weeks>1?'Returned · '+p.weeks+' weeks':'New repeat this week')+' · '+p.total+' games in eight weeks</span>'+p.count+' games this week · '+p.previous+' prior week<span>'+p.remaining+' still flagged on last attempt</span></summary>'+
+ p.examples.map(e=>'<p>'+game(e)+'<br>'+[...ids].map(i=>['Top','Jungle','Mid','Bot','Support'][i]+' '+({contest:'contest',give:'concede',wait:'undecided'})[e.calls[i]]).join(' · ')+'<br><small>'+(e.still?'Still flagged':'Absent on retry')+'</small></p>').join('')+'<p><button data-i=draft data-pattern="'+p.key+'">Draft team rule</button></p></details>'
+}
+function carryLine(c){
+ const tone=c.status==='Carrying over'?'good':c.status==='Needs drills'?'bad':'gold'
+ const count=s=>s.n?s.met+'/'+s.n+' met':'No checks'
+ const solo=c.status==='Solo priority'
+ const slots=c.slots.length?'<span class="cap sky">Team '+(c.slots.length===1?'drill ':'drills ')+c.slots.join(', ')+'</span>':''
+ const action=slots||(c.previewable?'<button data-i=show data-focus="'+escapeText(c.key)+'">Preview 3 drills</button>':'')
+ const note=solo?'Recurring solo mistake. Continue private drills in My report.':
+  !c.n?'Corrected solo. Test the decision in a new team game.':
+  c.status==='Carrying over'?'Passed the last two team checks.':
+  c.status==='Needs drills'?(c.targeted?'Missed the latest fresh team check.':'Repeated misses after a solo correction.'):
+  c.targeted?'One clean team game. Check again.':'More team evidence needed.'
+ const timing=(solo?'Solo priority':'Corrected solo')+' · Week of '+date(c.updated)
+ const evidence=!c.n?'':'<details><summary>Team evidence · '+c.met+'/'+c.n+' met</summary>'+
+  (c.pairing?'<p>'+escapeText(c.pairing.name)+' in '+c.pairing.games+' missed games.</p>':'')+
+  c.examples.map(e=>'<p><span class="'+(e.pass?'good':'bad')+'">'+(e.pass?'Met':'Missed')+'</span> · GRID '+escapeText(e.game)+' · Week of '+date(e.week)+'</p>').join('')+'</details>'
+ return '<div class=carryRow><div><b class="'+tone+'">'+c.status+'</b><h3>'+escapeText(c.role)+' · '+escapeText(c.title)+'</h3><small>'+timing+'</small></div>'+
+  (c.n?'<div><small>This week</small><strong>'+count(c.now)+'</strong></div><div><small>Prior week</small><strong>'+count(c.prior)+'</strong></div>':'<p style="grid-column:span 2">'+note+'</p>')+
+  '<div>'+action+'</div>'+(c.n?'<small style="grid-column:1/-1">'+note+'</small>':'')+evidence+'</div>'
+}
+function showCarry(rows){
+ const n=label=>rows.filter(c=>c.status===label).length
+ $('carryCount').textContent=rows.length?n('Solo priority')+' solo · '+n('Needs drills')+' need team drills · '+(n('Check again')+n('Awaiting team check'))+' to verify · '+n('Carrying over')+' holding':''
+ $('carryRows').innerHTML=rows.map(carryLine).join('')||'<p>No repeated solo mistakes or corrections yet.</p>'
+}
+function followRow(r,i){
+ const tone=r.status==='Holding'?'good':r.status==='Returned'?'bad':'gold'
+ const sample=(n,k)=>k?n+'/'+k+' met':'No checks'
+ const detail=(e,kind)=>'<p><strong class="'+(e.pass===null?'gold':e.pass?'good':'bad')+'">'+kind+' · '+(e.pass===null?'Skipped':e.pass?'Met':'Missed')+'</strong> · '+game(e)+'<br>'+escapeText(e.why)+'</p>'
+ const action=r.suggestion?'<button data-i=play data-follow="'+i+'">Run fresh check</button>':''
+ const guide=r.closed?'New drills started. See the newer block.':!r.active?'Rule archived.':r.status==='Holding'?'Last two new games passed.':r.status==='Returned'?'The mistake returned in the latest game.':r.status==='Mixed'?'One pass since the last miss. Check again.':r.status==='One pass'?'One more clean game needed.':'No eligible reveal yet.'
+ return '<div class=carryRow><div><b class="'+tone+'">'+r.status+'</b><h3>'+escapeText(r.title)+'</h3><small>'+guide+'</small>'+(r.next?'<br><small class=sky>'+escapeText(r.next)+'</small>':'')+'</div><div><small>Targeted drills</small><strong>'+sample(r.practiceMet,r.practiceN)+'</strong></div><div><small>Fresh games</small><strong>'+sample(r.tests.length-r.misses,r.tests.length)+'</strong><small>'+r.misses+' misses</small></div><div>'+action+'</div><details><summary>Review '+r.drills.length+' drills and '+r.tests.length+' checks</summary>'+
+ r.drills.map(e=>detail(e,'Drill')).join('')+r.tests.map(e=>detail(e,e.scheduled?'Scheduled check':'Follow-up')).join('')+
+ '<p>Excluded · '+r.changed+' lineup changes · '+r.skipped+' inapplicable checks</p></details></div>'
+}
+function showOutcomes({outcomes,prior}){
+ const count=s=>outcomes.filter(x=>x.status===s).length
+ const held=count('Holding'),returned=count('Returned'),pending=count('Not started')
+ $('adviceWeek').textContent='What REPS recommended for '+range(prior)+'.'
+ $('adviceCount').textContent=outcomes.length?held+' holding · '+returned+' returned · '+pending+' not started · '+(outcomes.length-held-returned-pending)+' to verify':''
+ const guides={'Holding':'Two clean team games. Keep the same cue.','Returned':'The latest team check missed. Rehearse together.','Mixed':'One pass after a miss. Check again.','One pass':'Confirm in a second new game.','Not started':'No matching practice yet.','Unscored':'Repeat when the rule applies.','Awaiting check':'Test in a new team game.','Lineup changed':'Check with the original roles.','Still missing solo':'Retry the individual drill.','Needs rehearsal':'Repeat the coached decision.'}
+ $('adviceRows').innerHTML=outcomes.map(r=>{
+  const tone=r.status==='Holding'?'good':r.status==='Returned'?'bad':'gold'
+  const evidence=r.tests.map(t=>'<p><b class="'+(t.pass?'good':'bad')+'">'+(t.pass?'Met':'Missed')+'</b> · '+game(t)+'<br>'+escapeText(t.why)+'</p>').join('')
+  return '<div class=carryRow><div><b class=sky>'+r.mode+' · '+escapeText(r.role)+'</b><h3>'+escapeText(r.title)+'</h3></div>'+
+   '<div><small>Practice</small><strong>'+escapeText(r.progress)+'</strong>'+(r.next?'<small class=sky>'+escapeText(r.next)+'</small>':'')+'</div>'+
+   '<div><small>Fresh team games</small><strong>'+(r.tests.length?r.tests.filter(t=>t.pass).length+'/'+r.tests.length+' met':'No checks')+'</strong></div>'+
+   '<div><strong class="'+tone+'">'+r.status+'</strong><small>'+(r.active?guides[r.status]:'Rule archived.')+'</small></div>'+
+   (evidence||r.changed||r.skipped?'<details><summary>Review team evidence</summary>'+evidence+'<p>Excluded · '+r.changed+' lineup changes · '+r.skipped+' ineligible checks</p></details>':'')+'</div>'
+ }).join('')||'<p>Nothing was recommended that week.</p>'
+}
+function showFollow(d){
+ showOutcomes(d.follow)
+ const {rows,prior,unknown}=d.follow
+ const group=w=>rows.map((r,i)=>r.week===w?followRow(r,i):'').join('')
+ const last=rows.filter(r=>r.active&&!r.closed)
+ $('followTitle').textContent='Run between '+range(prior)+'.'
+ $('followStats').textContent=last.length?last.filter(r=>r.status==='Holding').length+' holding · '+last.filter(r=>r.status==='Returned').length+' returned · '+last.filter(r=>!['Holding','Returned'].includes(r.status)).length+' to verify · active targets':''
+ $('followRows').innerHTML=group(prior)||'<p>None yet. Drills built in Practice are tracked here the week after.</p>'
+ $('early').innerHTML=group(d.week)
+ $('thisBlock').hidden=!$('early').innerHTML
+ $('thisBlock').open=true
+ $('unknown').textContent=unknown?unknown+' earlier drill reveals lack saved targets and were excluded.':''
+}
+async function freshCheck(button){
+ const r=data.follow.rows[Number(button.dataset.follow)],q=r.suggestion
+ button.disabled=true
+ $('error').textContent=''
+ try{
+  const body={action:'launch',round:data.round,scenario:q.id,flip:q.flip,follow:{week:r.week,key:r.key}}
+  try{await api('/state',body)}catch(e){
+   if(e.message!=='Confirm switch')throw e
+   if(!await ask('Replace the current round?','Plans in the room are cleared. Players keep their seats.','Start fresh check'))return
+   await api('/state',{...body,confirmed:true})
+  }
+  location.href='/#'+key
+ }catch(e){$('error').textContent=e.message;$('error').scrollIntoView({block:'nearest'})}finally{button.disabled=false}
+}
+function drillReason(q,d){
+ const f=q.follow,t=q.transfer
+ if(f?.resume)return 'Unfinished team drill from last week. Resume the original game and side.'
+ if(f?.fresh&&f.mode==='Solo')return 'Check the solo correction in a fresh team game without prompting the player.' 
+ if(t&&!f?.fresh)return t.role+' corrected this solo, then missed '+t.misses+' of '+t.scored+(t.fresh?' fresh team checks.':' team checks.')+(t.pairing?' '+t.pairing.name+' appeared in '+t.pairing.games+' misses.':'')
+ if(f){
+  const missed=f.misses+' of '+f.games+' fresh games missed. '
+  if(f.status==='Returned')return missed+'The latest check failed. Rehearse the decision together.'
+  if(f.status==='Holding')return 'The team passed the last two fresh games. Test the same decision again without prompts.'
+  if(f.status==='Mixed')return missed+'One pass since the last miss. Look for a second clean decision.'
+  if(f.status==='One pass')return 'One clean game so far. A second consecutive pass confirms the fix.'
+  const result=f.drills?f.met+' of '+f.drills+' coached attempts met the target. ':'No scored drill yet. '
+  return result+(f.fresh?'Check the first independent decision.':'Repeat with coaching before testing again.')
+ }
+ if(!d.scheduled)return d.reason
+ if(q.ruleId)return 'The team missed this rule in '+q.count+' of '+q.scored+' scored games over eight weeks.'
+ if(q.key==='base')return 'No other priority needs coaching. Compare all five calls at this dragon score.'
+ return 'This disagreement appeared in '+q.count+' team games over eight weeks.'
+}
+function drillCard(q,i,d){
+ const label=q.follow?.resume?'Rescheduled':q.follow?.fresh?'Fresh check':q.follow?'Priority drill':'Team drill'
+ const tone=q.follow?.status==='Returned'?'bad':q.follow?.status==='Holding'?'good':'sky'
+ return '<div class=drill><span class="cap '+tone+'">'+label+(q.follow?', '+q.follow.status.toLowerCase():'')+'</span>'+
+ (d.queue.every(x=>x.title===d.queue[0].title)?'':'<h3>'+escapeText(q.title)+'</h3><p>'+escapeText(drillReason(q,d))+'</p>')+
+ '<b>'+escapeText(q.team)+' vs '+escapeText(q.opponent)+'</b><small>'+clock(q.sec)+', '+(q.gap>0?'+':'')+q.gap.toLocaleString('en-US')+' gold, dragons '+q.n+'–'+(2-q.n)+'</small>'+
+ '<p>'+escapeText(q.why)+'</p><strong>'+escapeText(q.ask)+'</strong></div>'
+}
+function render(d){
+ showFollow(d)
+ showCarry(d.carry)
+ data=d
+ $('date').replaceChildren()
+ for(let w=d.today;w>=d.oldest;w=new Date(Date.parse(w)-604800000).toISOString().slice(0,10))$('date').add(new Option(range(w)+(w===d.today?', current':''),w))
+ $('date').value=d.week
+ $('period').textContent=d.today===d.week?'In progress. Weeks run Monday to Sunday.':'Finished week.'
+ const c=d.current,b=d.previous,n=d.rules.filter(r=>r.now.n).length
+ $('counts').innerHTML=card('Games trained',c.games,b.games+' last week')+
+ card('All five agreed',c.games?c.same+' of '+c.games:'–',b.games?b.same+' of '+b.games+' last week':'No games last week')+
+ card('Rules sticking',n?d.rules.filter(r=>r.status==='Sticking').length+' of '+n:'–',n?'Checked this week':'None checked yet')+
+ card('Repeated disagreements',c.games?d.patterns.length:'–',d.patterns.filter(p=>p.weeks>1).length+' from earlier weeks')
+ $('rules').innerHTML=d.rules.map(rule).join('')||'<p>No rules checked this week. Agree one in the playbook to start.</p>'
+ $('repeats').innerHTML=d.patterns.map(pattern).join('')||'<p>'+(c.games?'No repeated patterns meet the threshold.':'No completed reveals this week.')+'</p>'
+ $('next').textContent='Next session'
+ $('resetPlan').hidden=!d.manual
+ $('launch').disabled=!!d.blocked
+ $('target').textContent=d.scheduled?'Automatic plan.':d.queue[0].title+'.'
+ $('reason').textContent=[d.reason,d.blocked].filter(Boolean).join(' ')
+ $('drills').innerHTML=d.queue.map((q,i)=>drillCard(q,i,d)).join('')
+ $('content').hidden=false;$('save').disabled=false
+}
+async function api(path,body){
+ const response=await fetch(path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+key},body:body&&JSON.stringify(body)})
+ const d=await response.json();if(!response.ok)throw Error(d);return d
+}
+async function load(focus=null){
+ const n=++seq
+ $('content').hidden=true;$('save').disabled=true;$('error').textContent='';$('period').textContent='Loading completed reveals…'
+ try{const d=await api('/weekly-data?week='+encodeURIComponent($('date').value)+(focus?'&focus='+encodeURIComponent(focus):''));if(n===seq){render(d);if(focus)$('plan').scrollIntoView({block:'start'})}}
+ catch(e){if(n===seq){$('period').textContent='';$('error').textContent=e.message}}
+}
+$('content').onclick=e=>{
+ if(e.target.dataset.follow!==undefined)return freshCheck(e.target)
+ const {pattern,rule,focus}=e.target.dataset
+ if(focus)return load(focus)
+ if(rule)location.href='/planner?rule='+rule+location.hash
+ if(pattern)location.href='/playbook?pattern='+encodeURIComponent(pattern)+location.hash
+}
+$('resetPlan').onclick=()=>load().then(()=>$('plan').scrollIntoView({block:'start'}))
+$('launch').onclick=async()=>{
+ if(data.previousSession&&!await ask('Replace the current session?','Finished rounds stay in Review. The drills left in it are dropped.','Build this session'))return
+ $('launch').disabled=true;$('launch').textContent='Building session…'
+ try{await api('/state',{action:'weeklyPlan',week:data.week,focus:data.focus,round:data.round,previous:data.previousSession,queue:data.queue});location.href='/planner?weekly=1'+location.hash}
+ catch(e){$('error').textContent=e.message;$('launch').textContent='Build this session';$('launch').disabled=false}
+}
+$('save').onclick=async()=>{
+ const css=await(await fetch('/ui/app.css')).text()
+ const copy=$('content').cloneNode(true)
+ copy.querySelectorAll('button').forEach(b=>b.remove())
+ copy.querySelectorAll('details').forEach(el=>el.open=true)
+ const doc='<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>REPS · '+data.week+'</title><style>'+css+'</style><div class=page><h1>REPS weekly report</h1><p>'+range(data.week)+'. '+escapeText($('period').textContent)+'</p>'+copy.outerHTML+'</div></html>'
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([doc],{type:'text/html'}));a.download='REPS-week-'+data.week+'.html';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)
+}
+$('date').onchange=$('refresh').onclick=window.onpageshow=()=>load()
+</script></html>

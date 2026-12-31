@@ -1,0 +1,9 @@
+.git
+.claude
+.idea
+docs
+outputs/Coach.html
+outputs/REPS*
+outputs/*.command
+work/backup
+work/*-[0-9]*.json

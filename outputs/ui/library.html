@@ -1,0 +1,77 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>REPS: Scenarios</title>
+<link rel=icon href=/ui/favicon.svg type=image/svg+xml><link rel="alternate icon" href=/ui/favicon.png><link rel=apple-touch-icon href=/ui/favicon.png><link rel=stylesheet href=/ui/app.css><link rel=stylesheet href=/ui/icons.css>
+<header class=top></header>
+<div class=page><h1>Choose a scenario</h1><p class=lede><span id=total>Loading games…</span>, each frozen about 30 seconds before the third dragon.</p>
+<div class=filters><input type=search id=query aria-label="Search scenarios" placeholder="Team, player, champion or GRID ID"><button id=c9 aria-pressed=false>Cloud9</button><select id=league aria-label=League><option value="">All leagues</option></select><select id=patch aria-label=Patch><option value="">All patches</option></select><select id=gold aria-label="Gold difference"><option value="">Any gold gap</option><option value=even>Within 1k</option><option value=mid>1k to 3k</option><option value=large>Over 3k</option></select><select id=drakes aria-label="Dragon score"><option value="">Any dragon score</option><option value=split>1–1</option><option value=sweep>2–0 or 0–2</option></select><button id=clear data-i=filters class=quiet>Clear filters</button></div>
+<p id=error role=alert></p>
+<main class="split wide"><section><div class="item cap"><span id=count>Games</span><span>Clock</span><span>Gold gap</span><span>Dragons</span></div><div id=list></div><div class=row style="margin-top:1rem"><span id=pages class=muted></span><button id=prev data-i=prev class=push>Previous</button><button id=next data-i=next>Next</button></div></section><aside class=scenario hidden id=detail></aside></main></div>
+<script src=/ui/shell.js></script>
+<script>
+shell('coach','scenarios','Coach')
+const $=id=>document.getElementById(id),key=location.hash.slice(1),size=8
+let all=[],rows=[],page=0,q,flip=false,c9=false,state
+const clock=s=>Math.floor(s/60)+':'+String(s%60).padStart(2,'0')
+const fmt=n=>n.toLocaleString('en-US')
+const clean=s=>s.toLowerCase().replace(/['’\s.]/g,'')
+const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;')
+async function api(path,data){
+ const r=await fetch('/'+path,{headers:{Authorization:'Bearer '+key},method:data?'POST':'GET',body:data&&JSON.stringify(data)})
+ const x=await r.json();if(!r.ok)throw Error(x);return x
+}
+function filter(initial=false){
+ const terms=$('query').value.trim().split(/\s+/).map(clean)
+ rows=all.filter(a=>{
+  const gap=Math.abs(a.gap)
+  return (!c9||a.teams.some(t=>t.includes('Cloud9')))&&['league','patch'].every(k=>!$(k).value||a[k]===$(k).value)&&terms.every(t=>a.search.includes(t))&&(!$('gold').value||$('gold').value===(gap<=1000?'even':gap<=3000?'mid':'large'))&&(!$('drakes').value||$('drakes').value===(a.n===1?'split':'sweep'))
+ })
+ let index=initial?Math.max(0,rows.findIndex(a=>a.id===state.scene.split('/')[0])):0
+ page=Math.floor(index/size);q=rows[index];flip=initial&&state.scene.endsWith('/1');draw()
+}
+function draw(){
+ $('count').textContent=fmt(rows.length)+' games'
+ $('prev').disabled=!page;$('next').disabled=(page+1)*size>=rows.length
+ $('pages').textContent=rows.length?'Page '+(page+1)+' of '+Math.ceil(rows.length/size):''
+ $('list').replaceChildren();$('detail').hidden=!q
+ if(!q){$('list').textContent='No matches. Clear filters or try another name.';return}
+ for(const a of rows.slice(page*size,page*size+size)){
+  const b=document.createElement('button');b.className='item';b.setAttribute('aria-pressed',a===q)
+  b.innerHTML='<span><strong>'+esc(a.teams[0])+' <span class=muted>vs</span> '+esc(a.teams[1])+'</strong><small>'+esc(a.league)+', '+a.date+', game '+a.id.split('-')[1]+', patch '+a.patch+'</small></span><span>'+clock(a.sec)+'</span><span class=gold>'+fmt(Math.abs(a.gap))+'</span><span>'+a.n+'–'+(2-a.n)+'</span>'
+  b.onclick=()=>{q=a;flip=false;draw();if(innerWidth<=1000)$('detail').scrollIntoView({block:'start'})}
+  $('list').append(b)
+ }
+ preview()
+}
+function preview(){
+ const j=+flip,n=j?2-q.n:q.n,gap=j?-q.gap:q.gap
+ const player=i=>'<div><img alt="" src="/icons/'+q.icons[i]+'"><span>'+esc(q.N[i])+'<small>'+esc(q.C[i])+'</small></span></div>'
+ const side=i=>i?(q.side==='red'?'blue':'red'):q.side
+ $('detail').innerHTML='<h2>'+q.teams.map(esc).join(' vs ')+'</h2><small>'+esc(q.league)+', '+q.date+', patch '+q.patch+', GRID '+q.id+'</small><div class=cap style="margin-top:1rem">Play as</div><div class=sides>'+q.teams.map((t,i)=>'<button id=side'+i+' aria-pressed='+(j===i)+'>'+esc(t)+'<small>'+side(i)+' side</small></button>').join('')+'</div><div class=facts><span>Freeze<strong>'+clock(q.sec)+'</strong></span><span>Gold gap<strong class=gold>'+(gap>0?'+':'')+fmt(gap)+'</strong></span><span>Dragons<strong>'+n+'–'+(2-n)+'</strong></span></div><div class="flex cap"><span class=sky>Your five</span><span class="push pink">Opponent</span></div>'+['Top','Jungle','Mid','Bot','Support'].map((r,i)=>'<div class=pair>'+player(i+5*j)+'<span class=cap>'+r+'</span>'+player(i+5*(1-j))+'</div>').join('')+'<button id=launch data-i=play class=primary>Start this scenario</button><small>Players keep their seats.</small>'
+ for(let i=0;i<2;i++)$('side'+i).onclick=()=>{flip=!!i;preview()}
+ $('launch').onclick=launch
+}
+async function launch(){
+ const body={action:'launch',round:state.round,scenario:q.id,flip}
+ $('launch').disabled=true
+ try{
+  try{await api('state',body)}catch(e){
+   if(e.message!=='Confirm switch')throw e
+   if(!await ask('Replace the current round?','Plans in the room are cleared. Players keep their seats.','Start scenario'))return
+   await api('state',{...body,confirmed:true})
+  }
+  location.href='/#'+key
+ }catch(e){$('error').textContent=e.message+'. Reload the library to retry.'}finally{$('launch').disabled=false}
+}
+async function init(){
+ ;[state,all]=await Promise.all([api('state'),api('catalog')])
+ for(const a of all)a.search=clean([a.id,...a.teams,...a.N,...a.C].join('|'))
+ $('total').textContent=fmt(all.length)+' pro games'
+ for(const k of ['league','patch'])for(const v of [...new Set(all.map(a=>a[k]))].sort((a,b)=>k==='league'?a.localeCompare(b):b.localeCompare(a,'en',{numeric:true})))$(k).add(new Option(v,v))
+ const fields=['query','league','patch','gold','drakes']
+ for(const k of fields)$(k).oninput=()=>filter()
+ $('clear').onclick=()=>{for(const k of fields)$(k).value='';c9=false;$('c9').setAttribute('aria-pressed',false);filter()}
+ $('c9').onclick=()=>{c9=!c9;$('c9').setAttribute('aria-pressed',c9);filter()}
+ for(const [k,d] of [['prev',-1],['next',1]])$(k).onclick=()=>{page+=d;q=rows[page*size];flip=false;draw()}
+ filter(true)
+}
+init().catch(e=>$('error').textContent=e.message)
+</script></html>

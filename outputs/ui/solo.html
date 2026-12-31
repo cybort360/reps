@@ -1,0 +1,155 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1"><title>REPS: Solo drill</title>
+<link rel=icon href=/ui/favicon.svg type=image/svg+xml><link rel="alternate icon" href=/ui/favicon.png><link rel=apple-touch-icon href=/ui/favicon.png><link rel=stylesheet href=/ui/app.css><link rel=stylesheet href=/ui/icons.css>
+<header class=top></header>
+<p role=alert id=notice style="padding:.6rem 1.6rem 0">Loading your drill…</p>
+<main class=room id=app hidden>
+<div id=field><img id=map alt="Summoner’s Rift"><canvas id=board width=1200 height=1200 aria-label="Draw your rotation"></canvas></div>
+<section class=rail>
+ <div class=clock><b id=timer></b><span id=dragon data-i=clock></span><small id=match></small></div>
+ <div id=prompt><h1>Where will you be when dragon spawns?</h1><p id=instruction></p></div>
+ <div id=feedback hidden role=status><h1 id=verdict></h1><p id=proof></p></div>
+ <div class="check clear"><strong id=target data-i=target></strong><span id=why></span><q id=askText></q></div>
+ <div id=edit style="display:grid;gap:1.15rem">
+  <div class=tools><strong>Your route</strong><button id=hold data-i=stay class=push>Stay here</button><button id=undo data-i=undo>Undo</button><button id=clear data-i=clear>Clear</button></div>
+  <fieldset><legend>Your call at <span id=callTime></span></legend><input type=hidden id=call><div class=seg data-for=call><button data-value=contest data-i=contest>Contest</button><button data-value=give data-i=give>Concede</button><button data-value=wait data-i=wait>Undecided</button></div></fieldset>
+  <div class=actions><button id=submit data-i=lock class=primary></button></div><small>Your route and score stay private.</small>
+ </div>
+ <div id=compare hidden><h2 id=offset></h2><p id=detail></p><p><strong id=planColor>Solid: your plan.</strong> <strong class=gold>Dashed: what the pro did.</strong></p><small>Different is not wrong. The recording shows movement, not the team’s voice calls.</small></div>
+ <div id=review hidden style="gap:.7rem"><input id=range type=range step=0.1 aria-label="Game clock"><div class=tools><button id=play data-i=play></button><button id=back data-i=freeze>Freeze</button><button id=spawn data-i=target>Spawn</button><button id=toggle data-i=hide>Hide plan</button></div><small id=sample></small><details><summary>Jump to a moment</summary><div id=timeline class=tools style="flex-wrap:wrap"></div></details><div class=actions><button id=next data-i=next class=primary></button><button id=retry data-i=again>Try again</button></div></div>
+ <div><h3 id=grade></h3><div id=checks></div></div>
+</section></main>
+<script src=/ui/shell.js></script><script src=/ui/board.js></script>
+<script>
+shell('player','me')
+const query=new URLSearchParams(location.search),index=Number(query.get('index')),week=query.get('week')
+const esc=x=>String(x).replaceAll('&','&amp;').replaceAll('<','&lt;')
+const said={contest:'contest',give:'concede',wait:'undecided'}
+let session,result,spawn,take=null,playing=false,last=0,animation
+async function request(endpoint,body){
+ const r=await fetch('/solo-'+endpoint,{method:'POST',headers:{Authorization:'Bearer '+key},body:JSON.stringify(body)})
+ const v=await r.json();if(!r.ok)throw Error(v);return v
+}
+function rules(){
+ const list=result?result.checks:session.rules
+ $('grade').textContent=!list.length?'':result?(result.scored?'Team rules: '+result.met+' of '+result.scored+' met':'Team rules'):'Team rules for this scenario'
+ $('checks').innerHTML=list.map(r=>'<div class=rule>'+(r.status?'<strong class="'+(r.status==='Missed'?'bad':r.status==='Met'?'good':'gold')+'" data-i='+(r.status==='Missed'?'close':r.status==='Met'?'ok':'wait')+'>'+esc(r.status)+'</strong> ':'')+esc(r.text)+'<small>'+esc(r.why||r.note||'')+'</small></div>').join('')
+}
+function drawComparison(){
+ const j=state.id,end=draft.at(-1)
+ ctx.save();ctx.setLineDash([12,10])
+ let lastPoint=null
+ for(const f of F){
+  if(f[0]>Math.min(result.sample,t))break
+  const p=f[3][j]
+  if(!p[2]){lastPoint=null;continue}
+  if(lastPoint&&f[0]-lastPoint[0]<=10)line([xy(lastPoint[3][j]),xy(p)],col[2],7)
+  lastPoint=f
+ }
+ if(t>=result.sample&&result.real){
+  if(show)line([end,result.real],'#f0f6ffb0',4)
+  circle(...result.real,16,col[2])
+ }
+ ctx.restore()
+}
+function render(){
+ if(!state)return
+ idx=Math.max(0,F.findLastIndex(f=>f[0]<=t))
+ const f=F[idx],done=!!result
+ $('timer').textContent=clock(t)
+ $('dragon').textContent=t<spawn?'Dragon in '+clock(spawn-Math.floor(t)):take&&t>=take[0]?'Dragon taken':'Dragon is up'
+ const missing=!draft.length?'Draw your route first':!$('call').value?'Make your call':''
+ $('undo').disabled=busy||!previous.length;$('clear').disabled=busy||!draft.length;$('hold').disabled=busy
+ $('submit').disabled=busy||drag||!!missing
+ $('submit').dataset.i=missing?'edit':'lock'
+ $('submit').textContent=busy?'Checking…':missing||'Lock and compare'
+ board.style.cursor=done||busy?'default':'crosshair'
+ paint(f,done?result.events.filter(e=>e[0]<=t):[])
+ if(done){
+  drawComparison()
+  $('range').value=t
+  $('sample').textContent=N[state.id]+(f[3][state.id][2]?'':' (down)')+', position recorded at '+clock(f[0])
+  $('play').dataset.i=playing?'pause':t>=F.at(-1)[0]?'again':'play'
+  $('play').textContent=playing?'Pause':t>=F.at(-1)[0]?'Replay':'Play'
+ }
+ if(show)route(state.id,draft,done?'Your plan':roles[state.id])
+}
+function pause(){playing=false;cancelAnimationFrame(animation)}
+function seek(value){pause();t=Math.max(F[0][0],Math.min(value,F.at(-1)[0]));render()}
+function frame(now){
+ if(!playing)return
+ t=Math.min(F.at(-1)[0],t+(now-last)/500);last=now
+ if(t>=F.at(-1)[0])pause()
+ render();if(playing)animation=requestAnimationFrame(frame)
+}
+$('timeline').onclick=e=>{const at=e.target.closest('button')?.dataset.at;if(at)seek(+at)}
+$('play').onclick=()=>{
+ if(playing){pause();render();return}
+ if(t>=F.at(-1)[0])t=F[0][0]
+ last=performance.now();playing=true;animation=requestAnimationFrame(frame)
+}
+$('range').oninput=e=>seek(+e.target.value)
+$('back').onclick=()=>seek(F[0][0])
+$('spawn').onclick=()=>seek(spawn)
+$('toggle').onclick=()=>{show=!show;$('toggle').dataset.i=show?'hide':'show';$('toggle').textContent=show?'Hide plan':'Show plan';render()}
+$('call').onchange=render
+async function openDrill(slot){
+ const q=session.queue[slot]
+ if(!q){location.href='/me?week='+week+'#'+key;return}
+ try{
+  const response=await fetch('/my-report?week='+encodeURIComponent(week),{headers:{Authorization:'Bearer '+key}})
+  if(!response.ok)throw Error('Unable to refresh your drill list. Open My practice.')
+  const current=(await response.json()).queue[slot]
+  if(!current||current.game!==q.game||current.team!==q.team||current.target!==q.target){
+   location.href='/me?week='+week+'#'+key
+   return
+  }
+  if(slot===index)location.reload()
+  else location.href='/solo?'+new URLSearchParams({week,index:slot,game:q.game,team:q.team})+'#'+key
+ }catch(e){$('notice').textContent=e.message}
+}
+$('retry').onclick=()=>openDrill(index)
+$('next').onclick=()=>openDrill(index+1)
+$('submit').onclick=async()=>{
+ if(busy||result||!draft.length||drag||!$('call').value)return
+ busy=true;render()
+ try{
+  const v=await request('score',{nonce:session.nonce,path:draft,call:$('call').value})
+  result=v;state.locked[state.id]=true;F=v.frames;take=v.take;t=v.sample
+  $('notice').textContent='';$('prompt').hidden=$('edit').hidden=true;$('edit').style.display='none';$('compare').hidden=$('review').hidden=false;$('review').style.display='grid'
+  const f=v.feedback
+  $('feedback').hidden=false
+  $('verdict').textContent=({'Met solo':'You met the goal','Held on retry':'Held again','Corrected on retry':'Fixed it','Missed':'Missed the goal','Still missed':'Still missing it','Missed again':'It slipped again','Needs team check':'This one needs the team','Skipped':'Not scored this time'})[f.status]||f.status
+  $('verdict').className=f.pass===null?'gold':f.pass?'good':'bad'
+  $('proof').textContent=f.why+(f.previous?' Last time: '+f.previous.toLowerCase()+'.':'')
+  $('range').min=F[0][0];$('range').max=F.at(-1)[0]
+  $('offset').textContent=v.real?'You finish '+v.offset+' units from '+N[state.id]:N[state.id]+' was down at '+clock(v.sample)
+  $('detail').textContent='You called '+said[v.call]+' and end '+v.planPit+' units from dragon.'+(v.real?' '+N[state.id]+' was '+v.realPit+' away.':'')+' '+(take?(take[1]<0?'Dragon fell':session.lesson.teams[take[1]]+' took dragon')+' at '+clock(take[0])+'.':'Nobody took dragon in this clip.')
+  const moments=[[spawn,'Dragon spawns'],...v.events.filter(e=>e[2]!=='dragon').map(e=>[e[0],e[3]])]
+  if(take)moments.push([take[0],take[1]<0?'Dragon taken':session.lesson.teams[take[1]]+' took dragon'])
+  $('timeline').innerHTML=moments.sort((a,b)=>a[0]-b[0]).map(([at,title])=>'<button data-at="'+at+'">'+clock(at)+' '+esc(title)+'</button>').join('')
+  $('next').textContent=!session.queue[index+1]?'Finish':'Next drill'
+  rules()
+ }catch(e){$('notice').textContent=e.message}
+ finally{busy=false;render()}
+}
+async function start(){
+ try{
+ session=await request('start',{index,week,game:query.get('game'),team:query.get('team')})
+ const d=session.lesson,j=session.id
+ F=[d.frame];t=d.frame[0];spawn=d.spawn;pick=j
+ ;({N,C,I,T}=d)
+ colors[j]='#7be4b3'
+ $('map').src=d.M;pics=I.map(src=>Object.assign(new Image(),{src,onload:()=>state&&render()}))
+ const lead=d.frame[1]-d.frame[2]
+ shell('player','me','Drill '+(index+1)+' of '+session.queue.length)
+ $('match').innerHTML=esc(d.teams.join(' vs '))+', '+d.side+' side<br>Dragons '+d.n+'–'+(2-d.n)+', '+(lead<0?'behind by ':'ahead by ')+Math.abs(lead).toLocaleString('en-US')+' gold'
+ $('target').textContent=session.target+(session.attempt>1?', attempt '+session.attempt:'');$('why').textContent=session.why;$('askText').textContent=session.ask
+ $('callTime').textContent=clock(spawn)
+ $('instruction').textContent='You are '+N[j]+' on '+C[j]+' ('+roles[j]+'). Draw to your spot at '+clock(spawn)+'.'
+ $('notice').textContent='';$('app').hidden=false
+ state={id:j,locked:Array(5).fill(false)}
+ rules();render()
+ }catch(e){$('notice').textContent=e.message}
+}
+start()
+</script></html>

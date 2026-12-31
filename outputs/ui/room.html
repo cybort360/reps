@@ -1,0 +1,250 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1"><title>REPS: Room</title>
+<link rel=icon href=/ui/favicon.svg type=image/svg+xml><link rel="alternate icon" href=/ui/favicon.png><link rel=apple-touch-icon href=/ui/favicon.png><link rel=stylesheet href=/ui/app.css><link rel=stylesheet href=/ui/icons.css>
+<header class=top></header>
+<p id=notice role=alert style="padding:.6rem 1.6rem 0">Opening the room…</p>
+<main class=room id=app hidden>
+<div id=field><img id=map alt="Summoner’s Rift"><canvas id=board width=1200 height=1200 aria-label="Rotation board"></canvas></div>
+<section class=rail>
+ <div class=clock><b id=timer></b><span id=dragon data-i=clock></span><small id=match></small></div>
+ <div><h1 id=headline></h1><p id=desc role=status></p></div>
+ <div class=callline id=callline hidden></div>
+ <p id=progress class=progress hidden></p>
+ <div class=checks id=checks hidden></div>
+ <button class="check usual" id=usual hidden></button>
+ <div class=seats id=people></div>
+ <div id=edit hidden style="display:grid;gap:1.15rem">
+  <div class=tools><strong>Your route</strong><button id=hold data-i=stay class=push>Stay here</button><button id=undo data-i=undo>Undo</button><button id=clear data-i=clear>Clear</button></div>
+  <fieldset><legend id=deadline></legend><input type=hidden id=call><div class=seg data-for=call><button data-value=contest data-i=contest>Contest</button><button data-value=give data-i=give>Concede</button><button data-value=wait data-i=wait>Undecided</button></div></fieldset>
+  <fieldset><legend>Who do you need near you?</legend><input type=hidden id=need value=-1><div class=seg data-for=need id=needs></div></fieldset>
+  <div class=actions><button class=primary id=submit data-i=lock></button></div>
+ </div>
+ <div id=replay hidden><input type=range id=range aria-label="Game clock"><div class=tools><button id=back data-i=freeze>Back to freeze</button><button id=toggle data-i=hide>Hide plans</button><small id=sample class=push></small></div></div>
+ <div id=alone hidden class=alone><strong>No five players?</strong><small>Take one role yourself. Stand-ins follow the real players and lock the rest. These rounds stay out of team stats.</small><div class=row><select id=aloneRole aria-label="Your role"><option value=1>Play Jungle</option><option value=0>Play Top</option><option value=2>Play Mid</option><option value=3>Play Bot</option><option value=4>Play Support</option><option value=-1>Only watch</option></select><button id=fill data-i=user>Fill the other seats</button></div></div>
+ <div class=actions id=coach hidden><button id=main data-i=play class=primary></button><button id=second data-i=seats></button><button id=again data-i=again>Run it again</button></div>
+ <details id=teamRules hidden><summary id=ruleSummary></summary><div id=ruleRows></div></details>
+</section></main>
+<dialog id=invites><h2>Invite the team</h2><p id=sharing></p><div id=links></div><div class=actions style="margin-top:1.2rem"><button class=primary id=copyAll data-i=copy>Copy all open invites</button><button data-i=close onclick="this.closest('dialog').close()">Close</button></div><small id=msg role=status></small></dialog>
+<script src=/ui/shell.js></script><script src=/ui/board.js></script><script src=/ui/heat.js></script><script src=/ui/qr.js></script>
+<script>
+const said={contest:'contest',give:'concede',wait:'undecided'}
+const join=list=>list.length<2?list.join(''):list.slice(0,-1).join(', ')+' and '+list.at(-1)
+const members=list=>join(list.map(i=>roles[i]))
+const esc=x=>String(x).replaceAll('&','&amp;').replaceAll('<','&lt;')
+let usual=null,spotted=false,goal,won
+let events=[],scene,teams,spawn,startTime,endTime,take,analysis=null,reviewIndex=0,focused=true
+// The room polls twice a second. Only touch the page when something changed, so clicks and focus survive.
+const shown={}
+function put(id,html){if(shown[id]!==html){shown[id]=html;$(id).innerHTML=html}}
+function text(id,value){if($(id).textContent!==value)$(id).textContent=value}
+
+function compare(paths,plans){
+ const ends=paths.map(p=>p.at(-1)),out=[]
+ const group=value=>plans.flatMap((p,i)=>p.call===value?[i]:[])
+ const fight=group('contest'),give=group('give'),wait=group('wait')
+ if(fight.length&&give.length)out.push({type:'call',title:'The team is split on '+goal.it,ids:[...fight,...give],
+  why:members(fight)+(fight.length>1?' contest. ':' contests. ')+members(give)+(give.length>1?' concede.':' concedes.'),ask:'Who makes the final call before '+clock(spawn)+'?'})
+ const pairs=new Set()
+ plans.forEach(({need},i)=>{
+  if(need===-1)return
+  const j=need,d=distance(ends[i],ends[j]),pair=[i,j].sort().join('-')
+  if(pairs.has(pair)||d<=radius)return
+  pairs.add(pair)
+  out.push({type:'gap',ids:[i,j],title:plans[j].need===i?roles[i]+' and '+roles[j]+' miss each other':roles[i]+' needs '+roles[j]+', who is elsewhere',
+   why:'They finish '+units(d)+' units apart. Anything over 2,000 is flagged.',ask:'Where do they meet, or who covers instead?'})
+ })
+ if(fight.length&&!ends.some(p=>distance(p,pit)<=radius)){
+  const d=ends.map(p=>distance(p,pit)),i=d.indexOf(Math.min(...d))
+  out.push({type:'pit',ids:[...new Set([...fight,i])],nearest:i,title:'Contesting, but nobody is at the pit',
+   why:roles[i]+' is closest, '+units(d[i])+' units away.',ask:'Who takes river first?'})
+ }
+ return {out,fight,give,wait}
+}
+function verdict({fight,give,wait}){
+ if(fight.length===5)return 'All five contest'
+ if(give.length===5)return 'All five concede'
+ return [[fight,'contest','contests'],[give,'concede','concedes'],[wait,'undecided','undecided']].filter(([g])=>g.length).map(([g,many,one])=>g.length+' '+(g.length===1?one:many)).join(', ')
+}
+function drawCallLine(){
+ put('callline',[['contest','Contest',analysis.fight],['wait','Undecided',analysis.wait],['give','Concede',analysis.give]].filter(([,,g])=>g.length).map(([type,name,g])=>
+  '<div class="side '+type+'" style="flex:'+g.length+'"><span data-i='+(type==='give'?'give':type)+'>'+name+'</span><div>'+g.map(i=>'<button data-role='+i+' aria-pressed='+(pick===i)+' style="--c:'+colors[i]+'" title="Show only this plan"><img alt="" src="'+I[i]+'">'+roles[i]+'</button>').join('')+'</div></div>').join(''))
+}
+function drawChecks(){
+ const list=analysis.out
+ put('checks',list.map((f,i)=>{const on=i===reviewIndex&&focused&&pick<0
+  return '<button class="check '+f.type+'" data-check='+i+' aria-expanded='+on+'><strong data-i='+(f.type==='call'?'split':'warn')+'>'+f.title+'</strong>'+(on?'<span>'+f.why+'</span><q>'+f.ask+'</q>':'')+'</button>'}).join('')||
+  '<div class="check clear"><strong data-i=ok>The plans fit together</strong><span>No split call, missed partner or uncovered pit.</span><q>What would change your call?</q></div>')
+}
+// How each fight is described. Baron is already up when the round freezes, so its clock counts to the decision.
+const words={
+ dragon:{soon:'Dragon in ',up:'Dragon is up',ask:'Where will you be when dragon spawns?',took:n=>n+' took dragon',lost:'Dragon taken'},
+ grubs:{soon:'Void Grubs in ',up:'Void Grubs are up',ask:'Where will you be when the Void Grubs spawn?',took:n=>n+' won the Void Grubs '+Math.max(...won)+'–'+Math.min(...won),lost:'Void Grubs taken'},
+ baron:{soon:'Baron is up. Decide in ',up:'Baron is up',ask:'Baron is up. Where will you be in 30 seconds?',took:n=>n+' took Baron',lost:'Baron taken'}
+}
+const agree=calls=>Math.max(...['contest','give'].map(v=>calls.filter(c=>c===v).length))
+function drawUsual(){
+ const u=usual,on=u?.spots.length>=3;$('usual').hidden=!on;if(!on)return
+ $('usual').setAttribute('aria-expanded',spotted)
+ put('usual','<strong data-i=target>'+(spotted?'Hide':'Show')+' where '+esc(u.name)+' usually stands</strong><span>'+(u.near.length?[...Map.groupBy(u.near,x=>x.player+x.n).values()].map(g=>'Your '+members(g.map(x=>x.i).sort())+(g.length>1?' end':' ends')+' where '+esc(g[0].player)+' stood in '+g[0].n+' of '+g[0].of+' games.').join('<br>'):'None of your routes ends on a spot they use often.')+'</span><small>From '+u.spots.length+' of their recent games on '+u.side+' side.</small>')
+}
+function overlay(s){
+ const f=analysis.out[reviewIndex],ends=s.paths.map(p=>p.at(-1)),active=f&&focused&&pick<0
+ ctx.save()
+ if(active){
+  ctx.fillStyle='#050d1270';ctx.fillRect(0,0,1200,1200)
+  if(f.type!=='call'){
+   const a=f.type==='pit'?pit:ends[f.ids[0]],b=ends[f.type==='pit'?f.nearest:f.ids[1]]
+   circle(...a,radius,'#f6c8691a');ctx.strokeStyle=col[2];ctx.lineWidth=4;ctx.setLineDash([10,10]);ctx.stroke();line([a,b],col[2],6);ctx.setLineDash([])
+  }
+ }
+ s.paths.forEach((p,i)=>{ctx.save();if(active&&!f.ids.includes(i))ctx.globalAlpha=.2;route(i,p,roles[i]+': '+said[s.plans[i].call]);ctx.restore()})
+ ctx.restore()
+}
+function render(){
+ const s=state,j=seat(),coach=s.id<0,edit=j>=0&&!s.locked[j]&&!s.open,count=s.locked.filter(Boolean).length,claimed=i=>!s.links||!s.links[i]
+ t=s.time;idx=Math.max(0,F.findLastIndex(f=>f[0]<=t));const f=F[idx]
+ text('timer',clock(t))
+ const say=words[goal.kind];text('dragon',t<spawn?say.soon+clock(spawn-Math.floor(t)):!take||t<take[0]?say.up:take[1]<0?say.lost:say.took(teams[take[1]]))
+ $('people').hidden=s.open;$('callline').hidden=$('checks').hidden=$('replay').hidden=!s.open;$('edit').hidden=!edit;$('coach').hidden=!coach||edit;$('alone').hidden=!coach||s.open||s.practising||count===5||j>=0
+ $('edit').style.display=edit?'grid':'none'
+ if(!s.open){
+  text('headline',edit?say.ask:coach?(count===5?'All five plans are in':'Where does '+teams[0]+' go?'):'Plan locked')
+  text('desc',edit?'Draw on the map from '+N[j]+' to your spot at '+clock(spawn)+'. Only you can see it.':coach?(count===5?'Reveal them together.':count+' of 5 locked. Plans stay hidden until you reveal them.'):'Waiting for '+(5-count?members(s.locked.flatMap((v,i)=>v?[]:[i])):'the coach to reveal')+'.')
+  put('people',(edit?[]:roles.map((_,i)=>i)).map(i=>'<div class="seat '+(s.locked[i]?'locked':s.online[i]?'joined':'')+(i===j?' me':'')+'" style="--c:'+colors[i]+'"><img alt="" src="'+I[i]+'"><span><strong>'+roles[i]+'</strong><small>'+esc(N[i])+', '+esc(C[i])+'</small></span><em data-i='+(s.locked[i]?'lock':s.online[i]?'edit':claimed(i)?'clock':'invite')+'>'+(s.standins?.[i]?'Stand-in':s.locked[i]?'Locked':s.online[i]?'Planning':claimed(i)?'Away':'Not joined')+'</em></div>').join(''))
+ }else{
+  text('headline',verdict(analysis))
+  text('desc',coach?(s.standins?.some(Boolean)?'Stand-in calls are read from where the real players went. ':'')+'Talk it through, then play what really happened.':'Your coach controls the replay. Click a player to see only their plan.')
+  drawCallLine();drawChecks()
+  const b=s.before,then=b&&agree(b.calls),now=agree(s.plans.map(p=>p.call)),left=analysis.out.length
+  if(b)put('progress','<span><small>Last time</small><b>'+then+'</b> of 5 agreed<small>'+(b.issues?b.issues+(b.issues===1?' thing':' things')+' to settle':'Nothing to settle')+'</small></span><span class='+(now>then||now===then&&left<b.issues?'good':'')+'><small>This time</small><b>'+now+'</b> of 5 agree<small>'+(left?left+(left===1?' thing':' things')+' to settle':'Nothing to settle')+'</small></span>')
+ }
+ $('progress').hidden=!s.open||!s.before;if(s.open)drawUsual();else $('usual').hidden=true
+ if(edit){
+  const missing=!draft.length?'Draw your route first':!$('call').value?'Make your call':''
+  $('submit').dataset.i=missing?'edit':'lock'
+  text('submit',busy?'Locking…':missing||'Lock my plan');$('submit').disabled=busy||drag||!!missing
+  $('undo').disabled=!previous.length;$('clear').disabled=!draft.length
+ }
+ if(coach){
+  const done=s.open&&t>=endTime-1,last=s.drill&&s.drill[0]===s.drill[1];let next=s.drill?(last?'See session recap':'Start drill '+(s.drill[0]+1)+' of '+s.drill[1]):'Next scenario'
+  const empty=!s.locked.every((v,i)=>v||claimed(i))
+  if(s.rehearsal)next='Back to rehearsal'
+  text('main',!s.open?(empty?'Invite players':count===5?'Reveal all five plans':'Waiting for '+(5-count)+(count===4?' plan':' plans')):s.playing?'Pause':done?next:'Play what happened')
+  $('main').dataset.do=!s.open?(empty?'invite':'reveal'):s.playing?'pause':done?'next':'play'
+  $('main').dataset.i=!s.open?(empty?'invite':count===5?'show':'clock'):s.playing?'pause':done?'next':'play';$('second').dataset.i=s.open?(done?'again':'next'):'seats'
+  $('main').disabled=busy||!s.open&&!empty&&count<5
+  $('second').hidden=s.open?false:empty;text('second',s.open?(done?'Replay':next):'Manage seats');$('second').dataset.do=s.open?(done?'play':'next'):'invite'
+  $('again').hidden=!s.open&&!count;text('again',s.open?'Run it again':'Start over')
+ }
+ $('range').disabled=$('back').disabled=!coach;$('back').hidden=!coach
+ if(!scrub)$('range').value=t
+ text('sample','Positions recorded at '+clock(f[0]))
+ board.style.cursor=edit?'crosshair':'default'
+ paint(f,s.open?events.filter(e=>e[0]<=t):[])
+ const seen=s.open&&spotted&&usual,where=j=>usual.spots.flatMap(g=>g[j]?[g[j]]:[])
+ if(seen)usual.roster.forEach((_,j)=>heat(ctx,where(j),'#ff8a78'))
+ if(s.open&&show)overlay(s)
+ // Only name the players our routes run into. Five labels on one pit cannot be read.
+ if(seen)[...new Set(usual.near.map(x=>x.j))].forEach(j=>heatLabel(ctx,where(j),usual.roster[j],'#ff8a78'))
+ if(j>=0&&!s.open&&count<5)route(j,s.mine||draft)
+}
+async function api(url,body){
+ let r
+ try{r=await fetch('/'+url,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+key},body:body&&JSON.stringify(body)})}catch{throw Error('Connection lost. Reconnecting…')}
+ const v=await r.json();if(!r.ok)throw Error(v);return v
+}
+async function sync(action,extra={}){
+ if(busy)return
+ const num=++seq
+ if(action)busy=true
+ try{
+  const s=await api('state',action?{action,round:state.round,...extra}:null)
+  if(num<applied)return
+  if(s.scene!==scene){location.reload();return}
+  const fresh=s.round!==state?.round||s.as!==state?.as,revealed=s.open&&(fresh||!state?.open)
+  if(revealed){
+   const v=await api('replay');if(num<applied||v.scene!==scene)return
+   take=v.take;F=v.frames;won=v.won;usual=v.usual;spotted=false;endTime=F.at(-1)[0];$('range').max=endTime;events=v.events
+  }
+  applied=num
+  const seats=state?.links?.join()!==s.links?.join()||state?.locked?.join()!==s.locked.join()
+  if(fresh){
+   analysis=null;reviewIndex=0;focused=true;choose('call','')
+   $('needs').innerHTML='<button data-value=-1>Nobody</button>'+roles.map((r,i)=>i===(s.as??s.id)?'':'<button data-value='+i+'>'+r+'</button>').join('');choose('need','-1')
+   draft=[];previous=[];drag=false;pick=s.as??s.id;show=true;if(!s.open){take=null;events=[];F=[F[0]]}
+  }
+  if(revealed){analysis=compare(s.paths,s.plans);pick=-1;show=true;$('invites').close()}
+  if(fresh||state?.open!==s.open)drawRules(s)
+  state=s;if(s.locked.every(Boolean))$('invites').close();else if(seats&&$('invites').open)drawInvites()
+  $('notice').textContent='';$('app').hidden=false
+ }catch(e){$('notice').textContent=e.message}
+ finally{if(action)busy=false;if(state)render()}
+}
+function drawRules(s){
+ const list=s.playbook,graded=list.filter(r=>r.result?.pass!=null)
+ $('teamRules').hidden=!list.length;$('teamRules').open=s.open||s.id>=0
+ $('ruleSummary').textContent=s.open&&graded.length?'Team rules: '+graded.filter(r=>r.result.pass).length+' of '+graded.length+' met':'Team rules for this scenario ('+list.length+')'
+ $('ruleRows').innerHTML=list.map(({text,note,result:v})=>'<div class=rule>'+(v?'<strong class="'+(v.pass===null?'muted':v.pass?'good':'bad')+'" data-i='+(v.pass===null?'wait':v.pass?'ok':'close')+'>'+(v.pass===null?'Skipped':v.pass?'Met':'Missed')+'</strong> ':'')+esc(text)+(note?'<small>'+esc(note)+'</small>':'')+(v?'<small>'+esc(v.why)+'</small>':'')+'</div>').join('')
+}
+let coded=-1
+function drawInvites(){
+ const open=state.links.filter(Boolean).length
+ $('sharing').textContent=state.lan?'Send each player their own link. Each one works once, and only on this network.':'Links open on this Mac only. To let teammates join from their own computers, start REPS with “Start REPS for team”.'
+ const scan=u=>!/\/\/(127\.|localhost)/.test(u)
+ $('links').innerHTML=state.links.map((u,i)=>'<div class=seat style="--c:'+colors[i]+'"><img alt="" src="'+I[i]+'"><strong>'+roles[i]+'</strong><span class="row push">'+(u?'<a class=button data-i=open target=_blank rel=noopener href="'+u+'">Open</a><button data-i=link data-copy='+i+'>Copy link</button>':state.locked[i]?'<em>Locked</em>':'<em>'+(state.online[i]?'Joined':'Away')+'</em><button data-i=refresh data-renew='+i+'>New link</button>')+(u&&scan(u)?'<button data-i=show data-qr='+i+' aria-expanded='+(coded===i)+'>QR</button>':'')+'</span>'+(u&&scan(u)&&coded===i?'<div class=code>'+qrImage(u)+'<small>'+roles[i]+' scans this with a phone camera. It works once.</small></div>':'')+'</div>').join('')
+ $('copyAll').hidden=!open
+}
+$('links').onclick=async e=>{
+ const {copy,renew,qr:code}=e.target.dataset
+ if(code){coded=coded===+code?-1:+code;return drawInvites()}
+ if(copy)$('msg').textContent=await copyText(state.links[copy])?roles[copy]+' link copied.':'Could not copy. Use Open instead.'
+ if(renew&&await ask('Replace the '+roles[renew]+' seat?','The current player is disconnected and needs the new link to rejoin.','Replace seat')){await sync('renew',{index:Number(renew)});drawInvites()}
+}
+$('copyAll').onclick=async()=>{
+ const lines=state.links.flatMap((u,i)=>u?[roles[i]+': '+u]:[])
+ $('msg').textContent=await copyText(lines.join('\n'))?lines.length+' links copied. Give each player only their own.':'Could not copy. Copy the links one at a time.'
+}
+async function nextDrill(){
+ if(state.rehearsal){location.href='/rehearse?game='+(state.rehearsal.index+1)+'&fight='+goal.kind+location.hash;return}
+ if(!state.drill){location.href='/library'+location.hash;return}
+ if(state.drill[0]===state.drill[1]){location.href='/planner'+location.hash;return}
+ try{
+  const {session,results}=await api('practice'),step=results.indexOf(null),d=session.queue[step]
+  await sync('launch',{practice:session.id,step,scenario:d.id,flip:d.flip,confirmed:true})
+ }catch(e){$('notice').textContent=e.message}
+}
+const act={invite(){$('msg').textContent='';drawInvites();$('invites').showModal()},reveal:()=>sync('reveal'),play:()=>{show=false;$('toggle').dataset.i='show';text('toggle','Show plans');sync('play')},pause:()=>sync('pause'),next:nextDrill}
+$('main').onclick=$('second').onclick=e=>act[e.target.dataset.do]()
+$('again').onclick=async()=>{if(await ask(state.open?'Run this scenario again?':'Start this round over?','All five plans are cleared. Players keep their seats.',state.open?'Run it again':'Start over'))sync('reset')}
+$('fill').onclick=()=>{const v=+$('aloneRole').value;sync('fill',{seat:v<0?null:v})}
+$('submit').onclick=()=>sync('submit',{path:draft,call:$('call').value,need:Number($('need').value)})
+$('call').onchange=$('need').onchange=()=>render()
+$('back').onclick=()=>sync('seek',{time:startTime})
+$('range').oninput=()=>scrub=true
+$('range').onchange=e=>{scrub=false;sync('seek',{time:+e.target.value})}
+function plans(on){show=on;$('toggle').dataset.i=on?'hide':'show';text('toggle',on?'Hide plans':'Show plans');render()}
+$('toggle').onclick=()=>plans(!show)
+$('usual').onclick=()=>{spotted=!spotted;if(spotted){focused=false;pick=-1}plans(true)}
+$('callline').onclick=e=>{const b=e.target.closest('[data-role]');if(b){pick=pick===+b.dataset.role?-1:+b.dataset.role;plans(true)}}
+$('checks').onclick=e=>{const b=e.target.closest('[data-check]');if(!b)return;const i=+b.dataset.check;focused=!(focused&&i===reviewIndex&&pick<0);reviewIndex=i;pick=-1;plans(true)}
+document.onkeydown=e=>{
+ if(!state?.open||e.target.matches('input,button,a,summary')||document.querySelector('dialog[open]'))return
+ if(e.key===' '&&state.id<0){e.preventDefault();state.playing?act.pause():act.play()}
+ const n=analysis.out.length,move={ArrowDown:1,ArrowUp:-1}[e.key]
+ if(move&&n){e.preventDefault();reviewIndex=(reviewIndex+move+n)%n;focused=true;pick=-1;plans(true)}
+}
+async function start(){
+ shell('','')
+ try{
+  if(key.startsWith('join-')){key=key.slice(5);key=(await api('join',{})).seat;history.replaceState(null,'','#'+key)}
+  const d=await api('lesson');F=[d.frame];({teams,spawn,scene,goal,N,C,I,T}=d);({pit,mark}=goal);startTime=d.frame[0]
+  $('range').min=startTime;$('deadline').textContent='Your call at '+clock(spawn);$('map').src=d.M
+  const lead=d.frame[1]-d.frame[2]
+  $('match').innerHTML=esc(teams.join(' vs '))+', '+d.side+' side<br>'+(goal.kind==='dragon'?'Dragons '+d.n+'–'+(2-d.n)+', ':goal.name+', ')+(lead<0?'behind by ':'ahead by ')+Math.abs(lead).toLocaleString('en-US')+' gold'
+  pics=I.map(src=>Object.assign(new Image(),{src,onload:()=>state&&render()}))
+  await sync()
+  if(state)state.id<0?shell('coach','room','Coach'):shell('player','room',roles[state.id]+', '+N[state.id])
+  setInterval(()=>sync(),450)
+ }catch(e){$('notice').textContent=e.message}
+}
+start()
+</script></html>

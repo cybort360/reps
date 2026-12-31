@@ -1,0 +1,153 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>REPS: Draft board</title>
+<link rel=icon href=/ui/favicon.svg type=image/svg+xml><link rel="alternate icon" href=/ui/favicon.png><link rel=apple-touch-icon href=/ui/favicon.png><link rel=stylesheet href=/ui/app.css><link rel=stylesheet href=/ui/icons.css>
+<header class=top></header>
+<div class=page><nav class=sub aria-label="Match prep"></nav><p id=error role=alert></p>
+<div id=none hidden><h1>No match planned yet</h1><p class=lede>Pick an opponent first. The board then fills with what they really play.</p><p style="margin-top:1rem"><button class=primary id=pickTeam data-i=target>Choose an opponent</button></p></div>
+<main id=app hidden>
+<div class=row><h1 id=title></h1><span id=saved class="push muted" role=status></span></div>
+<div class=row style="margin-top:1rem"><div class=seg id=gameTabs role=group aria-label=Game></div></div>
+<div class="row setup"><span class=cap>Picks first</span><input type=hidden id=ours><div class=seg data-for=ours><button data-value=true>Cloud9</button><button data-value=false id=themFirst></button></div><span class=cap>Cloud9 side</span><input type=hidden id=side><div class=seg data-for=side><button data-value=blue>Blue</button><button data-value=red>Red</button></div><button id=undo data-i=undo class=push>Undo last</button><button id=clear data-i=clear>Clear game</button></div>
+<div class=draftboard><section id=us></section>
+<section class=pool><div class=turn><h2 id=turn></h2><p id=why></p><div id=ideas class=chips></div></div>
+<div id=browse><div class=filters><input type=search id=query aria-label="Search champions" placeholder="Search champions, then press Enter"><input type=hidden id=role value=""><div class=seg data-for=role><button data-value="" aria-pressed=true>All</button><button data-value=0>Top</button><button data-value=1>Jungle</button><button data-value=2>Mid</button><button data-value=3>Bot</button><button data-value=4>Support</button></div></div>
+<div id=grid class=grid></div></div><p id=gone></p></section>
+<section id=them></section></div>
+<section class=block id=planner><h2 id=banTitle></h2><p id=banIntro></p>
+<div class=filters style="margin:.8rem 0 0"><input type=hidden id=who value=1><div class=seg data-for=who><button data-value=1 id=whoThem aria-pressed=true></button><button data-value=0>Bans against Cloud9</button></div></div>
+<div class=banplan><div id=targets role=group aria-label="Champions to take away"></div><div id=effect aria-live=polite></div></div></section>
+<section class=block id=pools><h2 id=poolTitle></h2><p>Regulars were picked twice or more in the last 40 official games. Add champions you know from scrims. Greyed ones are gone for this game.</p><div class=two><div id=poolUs></div><div id=poolThem></div></div></section>
+<div class="row next"><div><h2>Turn this draft into a rehearsal</h2><p id=ready></p></div><button id=rehearse data-i=play class="primary push">Find matching moments</button></div>
+</main></div>
+<script src=/ui/shell.js></script><script src=/ui/prep.js></script>
+<script type=module>
+import {ORDER,ROLES,blocked,championsLeft,lineup,nextSlot,picks,teamAt} from '/ui/draft-rules.mjs'
+shell('coach','prep','Coach');prepTabs('draft')
+let target=null,data,games,usage={},at=0,slot=null,names,timer,saving=false,dirty=false
+const game=()=>games[at],current=()=>slot??nextSlot(game())
+const mainRole=c=>{const u=usage[c]||[];return u.indexOf(Math.max(...u))}
+function save(){
+ dirty=true;$('saved').textContent='Saving…';clearTimeout(timer)
+ timer=setTimeout(async()=>{
+  if(saving)return
+  saving=true;dirty=false
+  try{const {round}=await api('state');data.plan.version=(await api('state',{action:'prepSave',round,plan:data.plan.id,version:data.plan.version,games,extra:data.extra})).version;$('saved').textContent='Saved'}
+  catch(e){$('saved').textContent='Not saved';fail(e)}
+  finally{saving=false;if(dirty)save()}
+ },250)
+}
+function put(champion){
+ const i=current();if(i<0||blocked(games,at,champion,i))return
+ const old=game().slots[i];if(old)for(const set of game().roles)delete set[old]
+ game().slots[i]=champion;slot=null;$('query').value='';save();draw()
+}
+function side(team){
+ const g=game(),line=lineup(g,team,usage),now=current()
+ const cell=(i,label)=>{const c=g.slots[i];return '<button class="slot'+(ORDER[i].ban?' ban':'')+'" data-slot='+i+' aria-pressed='+(i===now)+' aria-label="'+(ORDER[i].ban?'Ban':'Pick')+' '+(i+1)+', '+(c?esc(c):'empty')+'">'+(c?face(c):'<span class=blank>'+(i+1)+'</span>')+(label?'<span>'+(c?esc(c):i===now?'Picking now':'Pick')+'</span>':'')+'</button>'}
+ const mine=[...ORDER.keys()].filter(i=>teamAt(g,i)===team)
+ return '<h2 class='+(team?'pink':'sky')+'>'+esc(names[team])+'</h2><small>'+(team?(g.side==='blue'?'Red':'Blue'):(g.side==='blue'?'Blue':'Red'))+' side, picks '+((team===0)===g.ours?'first':'second')+'</small><div class=bans>'+mine.filter(i=>ORDER[i].ban).map(i=>cell(i)).join('')+'</div>'+mine.filter(i=>!ORDER[i].ban).map(i=>{const c=g.slots[i],r=c?line.indexOf(c):-1;return '<div class=pickrow>'+cell(i,true)+(c?'<select data-role="'+esc(c)+'" data-team='+team+' aria-label="Role for '+esc(c)+'">'+ROLES.map((n,k)=>'<option value='+k+(k===r?' selected':'')+'>'+n+'</option>').join('')+'</select>':'')+'</div>'}).join('')
+}
+// Ideas are counts from real games, never a predicted win rate.
+function ideas(){
+ const i=current();if(i<0)return null
+ const g=game(),team=teamAt(g,i),ban=ORDER[i].ban,open=c=>!blocked(games,at,c,i),filled=lineup(g,team,usage)
+ const pool=(s,by)=>s.roles.flatMap((list,r)=>filled[r]&&!by?[]:list.map(x=>({...x,n:x.now,r,of:s.starts[r]}))).filter(x=>x.n&&open(x.c)).sort((a,b)=>b.n/b.of-a.n/a.of||b.n-a.n)
+ const stage=s=>s.stages[Math.min(at,2)]
+ const unique=list=>list.filter((x,k)=>list.findIndex(y=>y.c===x.c)===k).slice(0,6)
+ if(ban&&team===0)return {why:'What '+names[1]+'’s five take most often when it is open.',list:unique(data.bans[1].targets.filter(x=>open(x.c))).map(x=>[x.c,x.player+', '+x.played+' of '+x.open])}
+ if(ban){const s=stage(data.them),list=(s.n>=3?s.bans:data.them.bans).filter(x=>open(x.c)),of=s.n>=3?s.n:data.them.games;return {why:'What '+names[1]+' bans in '+(s.n>=3?(at<2?'game '+(at+1):'game 3 and later'):'any game')+'.',list:unique(list).map(x=>[x.c,x.n+' of '+of])}}
+ if(team===0)return {why:'What Cloud9’s current five play most, for roles you have not filled.',list:unique(pool(data.us)).map(x=>[x.c,x.by+', '+x.n+' of '+x.of])}
+ return {why:'What '+names[1]+' plays most in the roles they still need.',list:unique(pool(data.them)).map(x=>[x.c,x.by+', '+x.n+' of '+x.of])}
+}
+function grid(){
+ const q=$('query').value.trim().toLowerCase().replace(/[^a-z]/g,''),role=$('role').value,i=current()
+ const list=data.champions.filter(c=>(!q||c.name.toLowerCase().replace(/[^a-z]/g,'').includes(q))&&(role===''||(c.use?.[role]||0)>=Math.max(3,(c.use||[]).reduce((a,b)=>a+b,0)*.15)))
+ $('grid').innerHTML=list.map(c=>{const why=blocked(games,at,c.name,i);return '<button data-champ="'+esc(c.name)+'" '+(why||i<0?'disabled':'')+' title="'+esc(c.name+(why?': '+why.toLowerCase():''))+'">'+face(c.name)+'<span>'+esc(c.name)+'</span></button>'}).join('')||'<p>No champion matches.</p>'
+}
+// What each player still has, so a pick now can be weighed against the games after it.
+function pools(){
+ $('poolTitle').textContent='Champions left for game '+(at+1)
+ for(const [team,id] of [[0,'poolUs'],[1,'poolThem']]){
+  const s=team?data.pool:data.us
+  $(id).innerHTML='<h3 class='+(team?'pink':'sky')+'>'+esc(names[team])+'</h3>'+ROLES.map((role,r)=>{
+   const list=championsLeft(s.roles[r],data.extra[team][r],games,at),regular=list.filter(x=>x.regular),open=regular.filter(x=>!x.gone).length,once=list.filter(x=>!x.regular&&!x.gone).length
+   return '<div class=poolrow><div><strong>'+esc(s.roster[r])+'</strong><small>'+role+'</small></div><div class="count '+(open<2?'gold':'')+'"><b>'+open+'</b><small>of '+plural(regular.length,'regular')+' left</small></div><div class=faces>'+regular.map(x=>'<span class="'+(x.gone?'gone':'')+(x.extra?' extra':'')+'" title="'+esc(x.c+', '+(x.extra?'added by you':x.n+' games')+(x.gone?', '+x.gone.toLowerCase():''))+'">'+face(x.c)+(x.extra?'<button data-drop="'+esc(x.c)+'" data-team='+team+' data-line='+r+' aria-label="Remove '+esc(x.c)+'">×</button>':'')+'</span>').join('')+(once?'<small>+'+once+' played once</small>':'')+'</div><select data-add='+r+' data-team='+team+' aria-label="Add a champion for '+esc(s.roster[r])+'"><option value="">Add</option>'+data.champions.filter(c=>!regular.some(x=>x.c===c.name)).map(c=>'<option>'+esc(c.name)+'</option>').join('')+'</select></div>'
+  }).join('')
+ }
+}
+// Take a champion away and see what that player really played instead. Counts only, never a predicted win rate.
+function planner(){
+ const v=+$('who').value,view=data.bans[v],g=game(),state=c=>blocked(games,at,c),slotFor=(team,ban)=>g.slots.findIndex((c,i)=>!c&&ORDER[i].ban===ban&&teamAt(g,i)===team)
+ $('banTitle').textContent='Ban planner for game '+(at+1)
+ $('banIntro').textContent=v?'What '+names[1]+'’s players take when they can, and what they play when they can’t. From their last '+view.games+' official games. “7 of 14” means picked in 7 of the 14 games it was still available.':'The same count turned on Cloud9: what '+names[1]+' could take away from you. From the last '+view.games+' official games. “7 of 14” means picked in 7 of the 14 games it was still available.'
+ // Fearless already took these, so a ban would be wasted.
+ const list=view.targets.filter(x=>!state(x.c)?.startsWith('Used')).slice(0,8)
+ const now=list.find(x=>x.c+x.r===target)||list.find(x=>!state(x.c))||list[0]
+ if(!now){$('targets').innerHTML='<p>Nobody has a champion they keep coming back to.</p>';$('effect').innerHTML='';return}
+ $('targets').innerHTML=list.map(x=>'<button class=target data-target="'+esc(x.c+x.r)+'" aria-pressed='+(x===now)+'>'+face(x.c)+'<span><strong>'+esc(x.c)+'</strong><small>'+esc(x.player)+', '+ROLES[x.r]+'</small></span><span class=rate><b>'+x.played+' of '+x.open+'</b><i class=bar><i style="width:'+Math.round(100*x.played/x.open)+'%"></i></i></span>'+(state(x.c)?'<small class=tag>'+state(x.c)+'</small>':'')+'</button>').join('')
+ const banSlot=slotFor(1-v,true),pickSlot=slotFor(v,false),why=state(now.c),filled=lineup(g,v,usage)[now.r],top=Math.max(1,...now.instead.map(x=>x.n)),few=now.without<8
+ const rows=now.instead.slice(0,6).map(x=>{const gone=state(x.c),used=gone||pickSlot<0||filled;return '<div class="swap'+(gone?' off':'')+'">'+face(x.c)+'<strong>'+esc(x.c)+'</strong><i class=bar><i style="width:'+Math.round(100*x.n/top)+'%"></i></i><b>'+x.n+'</b>'+(gone?'<small>'+gone+'</small>':'<button data-expect="'+esc(x.c)+'" data-line='+now.r+' '+(used?'disabled':'')+' aria-label="Put '+esc(x.c)+' in the draft for '+esc(now.player)+'">'+(v?'Expect it':'Plan it')+'</button>')+'</div>'}).join('')
+ const rest=now.instead.slice(6),reason={banned:'banned',used:'used earlier in the series',taken:'already picked'}
+ $('effect').innerHTML='<h3>When '+esc(now.c)+' was gone, '+esc(now.player)+' played</h3><p>'+plural(now.without,'game')+': '+now.banned+' banned, '+now.used+' used earlier in the series, '+now.taken+' picked first by someone else.'+(few?' That is a small sample.':'')+'</p>'+rows+(rest.length?'<p class=rest>Also '+rest.map(x=>esc(x.c)+' '+x.n).join(', ')+'.</p>':'')+
+  '<p class=record><strong>Won '+now.won+' of '+now.played+'</strong> with '+esc(now.c)+', <strong>'+now.wonWithout+' of '+now.without+'</strong> without. Other things changed too, so this doesn’t prove the ban works.</p>'+
+  '<div class=row><button class=primary id=banIt data-i=lock '+(why||banSlot<0?'disabled':'')+'>'+(why?esc(now.c)+': '+why.toLowerCase():banSlot<0?(v?'Cloud9':esc(names[1]))+' has no bans left':(v?'':esc(names[1])+' bans ')+(v?'Ban '+esc(now.c):esc(now.c)))+'</button></div>'+
+  '<details><summary>See the '+plural(now.games.length,'game')+'</summary><div class=evidence>'+now.games.map(([k,w,c])=>{const m=view.log[k];return '<div><span>'+day(m.date)+'</span><span>vs '+esc(m.vs)+', game '+m.g+'</span><span>'+reason[w]+'</span><strong>'+esc(c)+'</strong><span class='+(m.won?'good':'bad')+'>'+(m.won?'Won':'Lost')+'</span></div>'}).join('')+'</div></details>'
+ $('banIt').onclick=()=>{target=now.c+now.r;g.slots[banSlot]=now.c;slot=null;save();draw()}
+}
+function draw(){
+ const g=game(),i=current()
+ $('gameTabs').innerHTML=games.map((x,k)=>{const n=x.slots.filter(Boolean).length;return '<button data-game='+k+' aria-pressed='+(k===at)+'>Game '+(k+1)+'<small>'+(n===20?'Drafted':n?n+' of 20':'Empty')+'</small></button>'}).join('')
+ for(const [id,v] of [['ours',g.ours],['side',g.side]])choose(id,String(v))
+ $('us').innerHTML=side(0);$('them').innerHTML=side(1)
+ $('turn').textContent=i<0?'Draft complete':names[teamAt(g,i)]+(ORDER[i].ban?' bans':' picks')
+ const tips=ideas();$('why').textContent=tips?tips.why:'Click any slot to change it, or move on to the next game.'
+ $('ideas').innerHTML=tips?.list.map(([c,n])=>'<button class=chip data-champ="'+esc(c)+'">'+face(c)+'<span>'+esc(c)+'<small>'+esc(n)+'</small></span></button>').join('')||''
+ const gone=games.reduce((n,x,k)=>n+(k===at?0:picks(x,0).length+picks(x,1).length),0)
+ $('gone').textContent=gone?gone+' champions are locked by picks in other games of this series.':'Picks here lock those champions for both teams in every other game.'
+ const ours=picks(g,0).length;$('rehearse').disabled=ours<5
+ $('ready').textContent=ours<5?plural(5-ours,'more Cloud9 pick')+' needed in game '+(at+1)+'.':'REPS finds real dragon, Void Grub and Baron fights with the closest champions to game '+(at+1)+'.'
+ $('undo').disabled=$('clear').disabled=!g.slots.some(Boolean)
+ $('browse').hidden=i<0;grid();planner();pools()
+}
+document.addEventListener('click',e=>{
+ const b=e.target.closest?.('button');if(!b)return
+ if(b.dataset.champ)put(b.dataset.champ)
+ else if(b.dataset.target){target=b.dataset.target;planner();document.querySelector('.target[aria-pressed=true]')?.focus({preventScroll:true})}
+ else if(b.dataset.expect){
+  // Goes in that team's next pick, pinned to the player's role.
+  const g=game(),v=+$('who').value,i=g.slots.findIndex((c,i)=>!c&&!ORDER[i].ban&&teamAt(g,i)===v)
+  g.slots[i]=b.dataset.expect;g.roles[v][b.dataset.expect]=+b.dataset.line;slot=null;save();draw()
+ }
+ else if(b.dataset.drop){const list=data.extra[b.dataset.team][b.dataset.line];list.splice(list.indexOf(b.dataset.drop),1);save();pools()}
+ else if(b.dataset.slot!==undefined){slot=+b.dataset.slot;draw()}
+ else if(b.dataset.game!==undefined){at=+b.dataset.game;slot=null;draw()}
+})
+document.addEventListener('change',e=>{
+ if(e.target.dataset.add!==undefined&&e.target.value){data.extra[e.target.dataset.team][e.target.dataset.add].push(e.target.value);save();return pools()}
+ const {role,team}=e.target.dataset;if(role===undefined||e.target.tagName!=='SELECT')return
+ // Moving a champion swaps it with whoever held that role, and pins the whole line so nothing else shifts.
+ const g=game(),line=lineup(g,+team,usage),to=+e.target.value,from=line.indexOf(role);[line[to],line[from]]=[line[from],line[to]]
+ g.roles[team]=Object.fromEntries(line.flatMap((c,r)=>c?[[c,r]]:[]));save();draw()
+})
+$('who').onchange=()=>{target=null;planner()}
+$('query').oninput=grid;$('role').onchange=grid
+$('query').onkeydown=e=>{if(e.key==='Enter'){const b=$('grid').querySelector('button:not(:disabled)');if(b&&$('query').value.trim())put(b.dataset.champ)}}
+$('ours').onchange=async()=>{
+ const g=game(),v=$('ours').value==='true';if(v===g.ours)return
+ if(g.slots.some(Boolean)&&!await ask('Swap who picks first?','Every ban and pick in this game moves to the other team.','Swap teams'))return draw()
+ g.ours=v;g.roles.reverse();save();draw()
+}
+$('side').onchange=()=>{game().side=$('side').value;save();draw()}
+$('undo').onclick=()=>{const g=game(),i=g.slots.findLastIndex(Boolean);for(const set of g.roles)delete set[g.slots[i]];g.slots[i]=null;slot=null;save();draw()}
+$('clear').onclick=async()=>{if(!await ask('Clear game '+(at+1)+'?','All bans and picks in this game are removed.','Clear game'))return;Object.assign(game(),{slots:Array(20).fill(null),roles:[{},{}]});slot=null;save();draw()}
+$('pickTeam').onclick=()=>location.href='/scout#'+key
+$('rehearse').onclick=()=>{const go=()=>saving||dirty?setTimeout(go,80):location.href='/rehearse?game='+(at+1)+'#'+key;go()}
+try{
+ data=await api('draft-data');icons=Object.fromEntries(data.champions.map(c=>[c.name,c.icon]))
+ for(const c of data.champions)usage[c.name]=c.use
+ if(!data.plan)$('none').hidden=false
+ else{
+  games=data.plan.games;names=['Cloud9',data.name];at=Math.min(games.length,Math.max(1,+new URLSearchParams(location.search).get('game')||1))-1
+  $('title').textContent='Cloud9 vs '+data.name+', best of '+data.plan.format;$('themFirst').textContent=data.name;$('whoThem').textContent='Bans against '+data.name;$('app').hidden=false;draw()
+ }
+}catch(e){fail(e)}
+</script></html>

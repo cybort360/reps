@@ -1,0 +1,15 @@
+{
+  "name": "reps",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "engines": {"node": ">=22.15"},
+  "scripts": {
+    "start": "node outputs/TrainingRoom.mjs",
+    "team": "node outputs/TrainingRoom.mjs --lan",
+    "demo": "node outputs/Demo.mjs",
+    "data": "node tools/build-data.mjs",
+    "art": "node tools/get-art.mjs",
+    "test": "node --test tools/test.mjs"
+  }
+}

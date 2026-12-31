@@ -1,0 +1,99 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>REPS: Trends</title>
+<link rel=icon href=/ui/favicon.svg type=image/svg+xml><link rel="alternate icon" href=/ui/favicon.png><link rel=apple-touch-icon href=/ui/favicon.png><link rel=stylesheet href=/ui/app.css><link rel=stylesheet href=/ui/icons.css>
+<header class=top></header>
+<div class=page><div class=sub></div><h1>Trends</h1><p id=info role=status>Loading history…</p><p id=error role=alert></p>
+<section id=empty hidden class=block><h2>Nothing to compare yet</h2><p>Run a round with five players and reveal it. Results appear here straight away.</p><button id=begin data-i=scenarios class=primary>Choose a scenario</button></section>
+<main hidden id=report>
+<div class=row style="margin-top:1.2rem"><label>Week of <select id=date></select></label><label><input id=first type=checkbox> First attempts only</label><button class=push id=refresh data-i=refresh>Refresh</button></div>
+<div class=stats id=cards></div>
+<div class="two block"><section><h2>How often all five agree</h2><p>Everyone contests or everyone concedes.</p><div id=trend></div></section>
+<section class=list><h2>What the team keeps splitting on</h2><p>Seen in at least two games over eight weeks.</p><div id=patterns></div></section></div>
+<section class="block list"><div class=row><h2>Rounds this week</h2><span class="push muted" id=summary></span></div><div id=rounds></div><button hidden id=more data-i=down>Show more</button></section>
+<p class=help>Agreement measures coordination, not whether the call was right. Harder scenarios and lineup changes affect comparisons.</p>
+</main></div>
+<script src=/ui/shell.js></script>
+<script>
+shell('coach','review','Coach')
+const $=id=>document.getElementById(id),key=location.hash.slice(1)
+reviewTabs('trends')
+$('begin').onclick=()=>location.href='/library#'+key
+let historyRows=[],today,zone,limit=10
+const roles=['Top','Jungle','Mid','Bot','Support'],calls={contest:'Contest',give:'Concede',wait:'Undecided'}
+const shift=(day,n)=>new Date(Date.parse(day)+604800000*n).toISOString().slice(0,10)
+const date=(day,year=false)=>new Date(day).toLocaleDateString('en-GB',{timeZone:'UTC',day:'numeric',month:'short',year:year?'numeric':undefined})
+const esc=t=>String(t).replaceAll('&','&amp;').replaceAll('<','&lt;')
+const match=r=>esc(r.teams.join(' vs '))+' · '+r.scene.split('/')[0]
+function sample(rows,first){
+ const seen=new Set()
+ return rows.filter(r=>{const k=r.week+r.scene;if(first&&seen.has(k))return false;seen.add(k);return true})
+}
+function stats(rows){
+ const counts=[0,0,0,0]
+ for(const r of rows){
+  if(!r.calls.includes('wait')&&new Set(r.calls).size===1)counts[0]++
+  if(r.patterns.some(p=>p.startsWith('call')))counts[1]++
+  if(r.calls.includes('wait'))counts[2]++
+  if(r.patterns.some(p=>p.startsWith('gap')||p==='pit'))counts[3]++
+ }
+ return counts.map(count=>({count,n:rows.length,rate:rows.length?100*count/rows.length:null}))
+}
+const pct=v=>v===null?'No rounds':Number(v.toFixed(1))+'%'
+function metric(name,a,b,i){
+ let delta=''
+ if(!a.n)delta='No reveals this week'
+ else if(b.n){
+  const d=Number((a.rate-b.rate).toFixed(1))
+  delta='<span class="'+(!d?'':(i?-d:d)>0?'good':'bad')+'">'+(d>0?'+':'')+d+' points</span> on last week'
+ }
+ return '<article><strong>'+name+'</strong><b>'+pct(a.rate)+'</b>'+a.count+' of '+a.n+' rounds <small>'+delta+'</small></article>'
+}
+function recurring(rows){
+ const groups=new Map()
+ for(const r of rows)for(const p of new Set(r.patterns)){
+  if(!groups.has(p))groups.set(p,[])
+  groups.get(p).push(r)
+ }
+ return [...groups].map(([p,list])=>({p,list,games:new Set(list.map(r=>r.scene.split('/')[0])).size})).filter(g=>g.games>=2).sort((a,b)=>b.games-a.games||b.list.length-a.list.length)
+}
+function pattern({p,list,games}){
+ const [kind,ids]=p.split(':'),pair=ids?[...ids].map(i=>roles[i]).join(' / '):''
+ const title={gap:pair+' spacing',call:pair+' opposing calls',pit:'Contest without pit coverage',wait:pair+' undecided'}[kind]
+ const prompt={gap:'Agree on a meeting point before spawn.',call:'Who has the final say on contesting dragon?',pit:'Who enters river first?',wait:'Which signal commits the call?'}[kind]
+ return '<details><summary>'+title+'<span>'+games+' games, '+list.length+' rounds</span></summary><p class=sky>'+prompt+'</p><button data-i=draft data-pattern="'+p+'">Draft team rule</button>'+list.slice().reverse().map(r=>'<p>'+date(r.week)+' week · '+match(r)+'<br><small>'+[...(ids||'01234')].map(i=>roles[i]+' '+calls[r.calls[i]]).join(' · ')+'</small></p>').join('')+'</details>'
+}
+function draw(){
+ const end=$('date').value,rows=sample(historyRows,$('first').checked),week=n=>rows.filter(r=>r.week===shift(end,n))
+ const current=week(0),a=stats(current),b=stats(week(-1))
+ $('cards').innerHTML=['All five agreed','Split calls','Someone undecided','Spacing flags'].map((name,i)=>metric(name,a[i],b[i],i)).join('')
+ $('trend').innerHTML=Array.from({length:8},(_,i)=>{
+  const v=stats(week(i-7))[0]
+  return '<div class="week '+(i===7?'sky':'')+'"><span>'+date(shift(end,i-7))+'</span><span class=bar><i style="width:'+(v.rate||0)+'%"></i></span><b>'+(v.n?pct(v.rate):'N/A')+'</b><small>'+(v.n?v.count+' / '+v.n:'No data')+'</small></div>'
+ }).join('')
+ $('patterns').onclick=e=>{if(e.target.dataset.pattern)location.href='/playbook?pattern='+encodeURIComponent(e.target.dataset.pattern)+location.hash}
+ const groups=recurring(rows.filter(r=>r.week>=shift(end,-7)&&r.week<=end))
+ $('patterns').innerHTML=groups.map(pattern).join('')||'<p>No pattern has repeated across two games in this period.</p>'
+ $('summary').textContent=current.length+' rounds, '+new Set(current.map(r=>r.scene.split('/')[0])).size+(new Set(current.map(r=>r.scene.split('/')[0])).size===1?' game':' games')
+ $('rounds').innerHTML=current.slice().reverse().slice(0,limit).map(r=>'<details><summary>'+match(r)+'<span>'+new Date(r.at).toLocaleString('en-GB',{timeZone:zone,dateStyle:'medium',timeStyle:'short'})+'</span></summary><p>'+r.calls.map((v,i)=>roles[i]+' · '+calls[v]).join(' &nbsp; / &nbsp; ')+'</p>'+r.checks.map(c=>'<p>'+esc(c)+'</p>').join('')+(r.checks.length?'':'<p>No opposing calls or spacing flags.</p>')+'</details>').join('')||'<p>No completed reveals this week.</p>'
+ $('more').hidden=current.length<=limit
+}
+async function load(){
+ try{
+ const response=await fetch('/history',{headers:{Authorization:'Bearer '+key}})
+ if(!response.ok)throw Error('Open Progress from the private coach room.')
+ const data=await response.json()
+ historyRows=data.records;today=data.today;zone=data.zone
+ $('error').textContent=''
+ $('info').textContent='Weeks start on Monday.'
+ $('empty').hidden=!!historyRows.length;$('report').hidden=!historyRows.length
+ if(!historyRows.length)return
+ const selected=$('date').value
+ $('date').replaceChildren()
+ for(let w=today;w>=historyRows[0].week;w=shift(w,-1))$('date').add(new Option(date(w,true)+(w===today?', current':''),w))
+ $('date').value=selected||today;draw()
+ }catch(e){$('error').textContent=e.message;$('info').textContent=''}
+}
+$('first').onchange=$('date').onchange=()=>{limit=10;draw()}
+$('more').onclick=()=>{limit+=10;draw()}
+$('refresh').onclick=load
+load()
+</script></html>

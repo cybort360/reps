@@ -1,0 +1,70 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>REPS: Rehearsal</title>
+<link rel=icon href=/ui/favicon.svg type=image/svg+xml><link rel="alternate icon" href=/ui/favicon.png><link rel=apple-touch-icon href=/ui/favicon.png><link rel=stylesheet href=/ui/app.css><link rel=stylesheet href=/ui/icons.css>
+<header class=top></header>
+<div class=page><nav class=sub aria-label="Match prep"></nav><p id=error role=alert></p>
+<div id=none hidden><h1>Nothing to rehearse yet</h1><p class=lede id=noneText></p><p style="margin-top:1rem"><button class=primary id=go data-i=draft></button></p></div>
+<main id=app hidden>
+<div class=row><h1 id=title></h1><button id=print data-i=playbook class=push>Match brief</button></div><p class=lede>Five players plan the same fight alone, then reveal together. Each scenario is a real game with champions close to your draft.</p>
+<div class=row style="margin-top:1rem"><div class=seg id=gameTabs role=group aria-label=Game></div></div>
+<section class=block style="margin-top:1.6rem"><div class=versus id=lines></div></section>
+<section class=block><h2>Closest real moments</h2><div class=filters style="margin:.8rem 0"><input type=hidden id=fight value=dragon><div class=seg data-for=fight><button data-value=dragon>Third dragon</button><button data-value=grubs>Void Grubs</button><button data-value=baron>First Baron</button></div></div><p id=fightNote></p><p id=matchNote></p><div class=drills id=moments></div></section>
+<section class=block><h2>Before the match</h2><p id=summary></p><div id=runs></div></section>
+</main></div>
+<script src=/ui/shell.js></script><script src=/ui/prep.js></script>
+<script type=module>
+import {ROLES,picks} from '/ui/draft-rules.mjs'
+import {KINDS,score} from '/ui/objectives.mjs'
+import {agreement,settle,threads} from '/ui/runs.mjs'
+shell('coach','prep','Coach');prepTabs('play')
+let data,at=0,found
+const clock=s=>Math.floor(s/60)+':'+String(s%60).padStart(2,'0')
+const fights={dragon:'The clock stops 30 seconds before the third dragon spawns.',grubs:'The clock stops 30 seconds before the first Void Grubs spawn.',baron:'Baron is up, and the clock stops 45 seconds before the first one falls. Teams rarely fight the moment it spawns.'}
+function draw(){
+ const plan=data.plan
+ $('gameTabs').innerHTML=plan.games.map((g,k)=>'<button data-game='+k+' aria-pressed='+(k===at)+' '+(picks(g,0).length<5?'disabled':'')+'>Game '+(k+1)+'<small>'+(picks(g,0).length<5?'No draft':plural(plan.runs.filter(r=>r.index===k).length,'rehearsal'))+'</small></button>').join('')
+ const row=(line,name,tone)=>'<div><h3 class='+tone+'>'+esc(name)+'</h3><div class=chips>'+line.map((c,i)=>'<span class=chip>'+(c?face(c):'')+'<span>'+(c?esc(c):'Open')+'<small>'+ROLES[i]+'</small></span></span>').join('')+'</div></div>'
+ $('lines').innerHTML=row(found.ours,'Cloud9','sky')+row(found.theirs,data.name,'pink')
+ const best=Math.max(0,...found.moments.map(m=>m.shared[0].length+m.shared[1].length))
+ $('matchNote').textContent=best?'Highlighted champions are also in your draft. The rest are different, so rehearse the decision, not the exact matchup.':'No real game shares a champion with this draft. These are matched on champion class and map side only.'
+ $('moments').innerHTML=found.moments.map((m,k)=>{
+  const on=(c,j)=>m.shared[j].includes(c),done=data.plan.runs.filter(r=>r.scene===m.id+'/'+Number(m.flip)).length
+  return '<article class=drill><h3>'+score(m.kind,m.n)+'</h3><small>'+esc(m.team)+' vs '+esc(m.opponent)+', '+day(m.date)+'<br>'+clock(m.sec)+', '+m.side+' side, '+(m.gap<0?'behind by ':'ahead by ')+Math.abs(m.gap).toLocaleString('en-US')+' gold</small>'+[0,1].map(j=>'<div class=mix>'+m.C.slice(j*5,j*5+5).map(c=>face(c,' title="'+esc(c)+(on(c,j)?', in your draft':'')+'" class='+(on(c,j)?'hit':'miss'))).join('')+'</div>').join('')+'<p>'+(m.shared.flat().length?'Shares '+esc(m.shared.flat().join(', '))+'.':'Same kinds of champions, none shared.')+(done?' Rehearsed '+(done===1?'once':done+' times')+'.':'')+'</p><button data-moment='+k+' class="'+(k?'':'primary')+'" data-i=play>'+(done?'Rehearse again':'Rehearse this')+'</button></article>'
+ }).join('')
+ $('fightNote').textContent=fights[$('fight').value]
+ // One line per moment: how the team did first, and where it stands now.
+ const list=threads(plan.runs),ready=list.filter(t=>!settle(t.last).length)
+ $('summary').textContent=list.length?ready.length+' of '+plural(list.length,'moment')+' settled.'+(plan.runs.some(r=>r.standins)?' Rounds with stand-ins show how it works, not how your team plays.':''):'Rehearsals show up here with what the team still has to settle.'
+ $('runs').innerHTML=list.map(({first,last,tries})=>{const open=settle(last);return '<div class=line><div class=row><strong>Game '+(last.index+1)+', '+KINDS[last.kind||'dragon'].name+'</strong><span class="push cap '+(open.length?'gold':'good')+'" data-i='+(open.length?'warn':'ok')+'>'+(open.length?'Settle this':'One shared plan')+'</span></div><p>'+(tries>1?'First try: '+agreement(first)+' of 5 agreed. After '+plural(tries-1,'rerun')+': <strong>'+agreement(last)+' of 5</strong>.':agreement(last)+' of 5 agreed.')+(open.length?'<br>'+open.map(esc).join('<br>'):'')+'</p><small>'+score(last.kind||'dragon',last.n)+'. '+esc(last.teams.join(' vs '))+(last.standins?', '+plural(last.standins,'stand-in'):'')+'</small></div>'}).join('')
+}
+async function show(k){at=k;const kind=$('fight').value,v=await api('moments?game='+k+'&kind='+kind);if(k!==at||kind!==$('fight').value)return;found=v;draw()}
+$('fight').onchange=()=>show(at).catch(fail)
+document.addEventListener('click',async e=>{
+ const b=e.target.closest?.('button');if(!b)return
+ try{
+  if(b.dataset.game!==undefined)await show(+b.dataset.game)
+  else if(b.dataset.moment!==undefined){
+   const m=found.moments[b.dataset.moment];b.disabled=true
+   try{
+    const {round}=await api('state'),body={action:'launch',round,scenario:m.id,flip:m.flip,prep:{plan:data.plan.id,index:at,kind:m.kind}}
+    try{await api('state',body)}catch(x){
+     if(x.message!=='Confirm switch')throw x
+     if(!await ask('Replace the current round?','Plans in the room are cleared. Players keep their seats.','Start rehearsal'))return
+     await api('state',{...body,confirmed:true})
+    }
+    location.href='/#'+key
+   }finally{b.disabled=false}
+  }
+ }catch(x){fail(x)}
+})
+$('print').onclick=()=>location.href='/brief#'+key
+addEventListener('pageshow',async()=>{
+ try{
+  data=await api('draft-data');icons=Object.fromEntries(data.champions.map(c=>[c.name,c.icon]))
+  const first=data.plan?.games.findIndex(g=>picks(g,0).length===5)??-1
+  if(first<0){$('none').hidden=false;$('noneText').textContent=data.plan?'Give Cloud9 five picks in any game, then come back.':'Choose an opponent and draft a game first.';$('go').textContent=data.plan?'Open the draft board':'Choose an opponent';$('go').onclick=()=>location.href=(data.plan?'/draft#':'/scout#')+key;return}
+  const query=new URLSearchParams(location.search),want=+query.get('game')-1;choose('fight',KINDS[query.get('fight')]?query.get('fight'):$('fight').value)
+  $('title').textContent='Cloud9 vs '+data.name;$('app').hidden=false
+  await show(data.plan.games[want]&&picks(data.plan.games[want],0).length===5?want:first)
+ }catch(e){fail(e)}
+})
+</script></html>

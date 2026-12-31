@@ -1,0 +1,139 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>REPS: Practice</title>
+<link rel=icon href=/ui/favicon.svg type=image/svg+xml><link rel="alternate icon" href=/ui/favicon.png><link rel=apple-touch-icon href=/ui/favicon.png><link rel=stylesheet href=/ui/app.css><link rel=stylesheet href=/ui/icons.css>
+<header class=top></header>
+<div class=page><h1>Practice session</h1><p role=alert id=error></p>
+<main class=split hidden id=app><aside class=form><h2>Build a session</h2><p id=evidence style="margin-top:.4rem"></p><label for=focus>What to work on</label><select id=focus></select>
+<label for=count>Length</label><select id=count><option value=3>3 drills</option><option value=5>5 drills</option><option value=8>8 drills</option></select>
+<label><input type=checkbox id=c9> Only play as Cloud9</label><button id=build data-i=practice>Build session</button></aside>
+<section><div class=row><h2 id=heading>Drills</h2><span class="push muted" id=status></span></div><div id=queue class=queue></div><div id=suggestions class=block hidden></div>
+<details class=help><summary>How drills are chosen</summary><p>Automatic sessions start with mistakes that came back, then team drills left unfinished last week. About one drill in three is a fresh check: a game the team has never revealed, with the same players in the same roles.</p><p>A rule qualifies once it is missed in two different games over eight weeks. If none qualify, REPS uses repeated disagreements, or a baseline set. Skipped checks never count as misses.</p><p>A player who corrects a mistake solo and then misses it in a new team game moves that decision into team practice.</p><p>Distances are straight lines and roles are estimated from GRID data. Match results stay hidden.</p></details></section></main></div>
+<script src=/ui/shell.js></script>
+<script>
+shell('coach','practice','Coach')
+const $=id=>document.getElementById(id),key=location.hash.slice(1)
+const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;')
+const clock=s=>Math.floor(s/60)+':'+String(s%60).padStart(2,'0')
+let data
+async function api(body){
+ const r=await fetch(body?'/state':'/practice',{method:body?'POST':'GET',headers:{Authorization:'Bearer '+key},body:body&&JSON.stringify(body)})
+ const v=await r.json();if(!r.ok)throw Error(v);return v
+}
+let previewId=0
+function evidenceFor(t){
+ const e=t.transfer
+ return e.role+' · '+t.title+' · Corrected solo, then missed in '+e.misses+' of '+e.scored+(e.fresh?' fresh team games.':' team games.')+(e.pairing?' '+e.pairing.name+' in '+e.pairing.games+' of those misses.':'')
+}
+function followLabel(f){
+ if(f.resume)return 'Rescheduled · Unfinished team drill from last week'
+ if(f.mode==='Solo'&&f.fresh)return f.status+' · Verify the solo fix in a new team game'
+ if(!f.fresh)return f.status==='Returned'?'Returned · '+f.misses+' misses in '+f.games+' fresh games':'Rehearse again · '+f.met+'/'+f.drills+' drill checks met'
+ if(f.status==='Holding')return 'Holding · weekly check on an unseen game'
+ if(f.status==='Mixed')return 'Mixed · verify the latest pass'
+ if(f.status==='One pass')return 'One pass · confirm in a second game'
+ return 'Awaiting check · test in a new game'
+}
+function scheduleText(s){
+ const messages=[]
+ if(s.drills.length)messages.push('Practice first · '+s.drills[0].title+'. '+followLabel(s.drills[0])+'.')
+ if(s.pending?.length)messages.push('Unfinished team drills · '+s.pending.length+'. '+s.pending[0].title+'.')
+ if(s.checks.length)messages.push('Fresh checks due · '+s.checks.length+'. '+s.checks[0].title+'.')
+ if(s.resting)messages.push(s.resting+' targets already verified this week.')
+ return messages.join(' ')
+}
+function emphasis(t){
+ if(t.follow)return (t.transfer?.fresh&&!t.follow.fresh?'<p class="gold">'+esc(evidenceFor(t))+'</p>':'')+'<div class="follow '+(t.follow.fresh?'fresh':'')+'">'+esc(followLabel(t.follow))+'</div>'
+
+ return t.transfer?'<p class="gold">'+esc(evidenceFor(t))+'</p>':''
+}
+function showTargets(list){
+ const node=$('suggestions')
+ node.hidden=!list?.length
+ if(!list?.length){node.innerHTML='';return}
+ node.innerHTML='<details '+(data.session&&!location.search&&!list[0]?.transfer&&!list.some(d=>d.follow)?'':'open')+'><summary>Recommended drills · '+list.length+'</summary><small>A preview. Build the session to use these.</small>'+list.map(d=>'<div class=line><div class="cap gold">'+esc(d.follow?(d.follow.fresh?'Fresh check · ':'Priority drill · ')+d.title:d.transfer?'Solo to team · '+d.transfer.role:d.title)+'</div>'+emphasis(d)+'<h3>'+esc(d.team)+' vs '+esc(d.opponent)+' · '+clock(d.sec)+'</h3><small>GRID '+d.id+' · '+(d.gap>0?'+':'')+d.gap.toLocaleString('en-US')+' gold · Dragons '+d.n+' : '+(2-d.n)+'</small><p>'+esc(d.why)+'</p>'+(d.transfer||d.follow?'<strong>'+esc(d.ask)+'</strong>':'')+'</div>').join('')+'</details>'
+}
+async function updatePreview(prefetched){
+ const request=++previewId
+ const key=$('focus').value,items=data.targets||[]
+ const all=[...items,...data.topics.filter(t=>t.transfer)]
+ const top=all.filter(t=>t.transfer).sort((a,b)=>b.transfer.misses-a.transfer.misses||a.transfer.scored-b.transfer.scored)[0]
+ const rule=all.find(t=>t.key===key)||(key==='auto'&&(top||items.find(t=>t.count>=2&&data.autoFocus?.includes(t.key))))
+ showTargets(null)
+ if(key==='auto'&&data.schedule)$('evidence').textContent=scheduleText(data.schedule)
+ else if(!rule){$('evidence').textContent=data.autoFocus?.length?'Recurring disagreements · '+data.autoFocus.length+' patterns over eight weeks.':'No repeated mistakes yet. Start with a baseline, or pick a team rule.';return}
+ else $('evidence').textContent=rule.transfer?evidenceFor(rule):(key==='auto'?'Highest priority · ':'Selected rule · ')+rule.title+'. Missed in '+rule.count+' of '+rule.scored+' scored games over eight weeks.'
+ try{
+  const list=prefetched?.length?prefetched:(await api({action:'preview',round:data.round,previous:data.session?.id??null,count:+$('count').value,focus:key,c9:$('c9').checked})).preview
+  if(request===previewId)showTargets(list)
+ }catch(e){if(request===previewId)error(e)}
+}
+for(const k of ['focus','count','c9'])$(k).onchange=()=>{$('error').textContent='';updatePreview()}
+function render(v,created=false){
+ data=v
+ const {topics,results,session,activeDrill,open,targets=[]}=v
+ $('app').hidden=false
+ $('focus').replaceChildren(new Option(v.schedule?'Automatic · follow-ups':[...topics,...targets].some(t=>t.transfer)?'Automatic · solo to team':targets.some(t=>t.count>=2&&v.autoFocus?.includes(t.key))?'Automatic · missed rules':v.autoFocus?.length?'Automatic · top patterns':'Baseline: do all five agree?','auto'))
+ for(const t of targets)$('focus').add(new Option(t.transfer?'Solo to team · '+t.title:'Rule · '+t.count+'/'+t.scored+' missed · '+t.title,t.key))
+ for(const t of topics)$('focus').add(new Option((t.transfer?'Solo to team · ':'')+t.title+' ('+t.count+' games)',t.key))
+ $('evidence').textContent=topics.length?'Most frequent over eight weeks · '+topics[0].title+' in '+topics[0].count+' games.':'No pattern has repeated across two games in eight weeks. Start with a baseline to collect evidence.'
+ $('build').textContent=session?'Build a new session':'Build session'
+ $('build').className=session?'':'primary'
+ const chosen=location.search?new URLSearchParams(location.search).get('rule'):null
+ const requested=targets.find(t=>t.rule.id===chosen)
+ $('count').value=session?.queue.length||3;$('c9').checked=session?.c9||false
+ $('focus').value=created?session.focus:requested?.key||'auto'
+ if(chosen&&!requested&&!created)$('error').textContent='This rule is no longer active. Showing automatic practice.'
+ if(session?.week&&location.search==='?weekly=1'){
+  previewId++;showTargets(null)
+  $('evidence').textContent='Weekly coaching report · '+session.week+' · '+(session.focus==='auto'?'Automatic follow-ups':session.queue[0].title)
+  if([...topics,...targets].some(t=>t.key===session.focus))$('focus').value=session.focus
+ }else if(!created)updatePreview($('focus').value==='auto'&&!$('c9').checked&&+$('count').value===3?v.preview:null)
+ else{previewId++;showTargets(null);$('evidence').textContent='Session ready. Change the focus to preview a different one.'}
+ if(!session&&(v.schedule||$('focus').value.startsWith('rule:')||topics.some(t=>t.transfer)||targets.some(t=>t.count>=2))){
+  $('heading').textContent='Ready to plan';$('queue').innerHTML='<p>Build the session to launch your first drill.</p>';return
+ }
+ if(!session){
+  $('queue').innerHTML='<p>'+(topics.length?'Pick a pattern, or let REPS mix the most common disagreements.':'Three drills: dragons level, behind and ahead. They show where the team already agrees.')+'</p>';return
+ }
+
+ const step=results.indexOf(null),done=results.filter(Boolean).length,total=results.length
+ $('heading').textContent=step<0?'Session recap':'Drills'
+ $('status').textContent=done+' of '+total+' done'
+  let recap=step<0?'<div class=block style="margin:0 0 1rem"><h2 class=good>'+results.filter(r=>r.same).length+' of '+total+' unanimous calls</h2><p>'+results.filter(r=>r.repeat).length+' drills flagged the target check. Review the calls below. A missing flag alone does not prove improvement.</p></div>':''
+ const checked=results.filter(r=>r?.check)
+ if(step<0&&checked.length)recap='<div class=block style="margin:0 0 1rem"><h2 class=good>'+(checked.every(r=>r.check.pass===null)?'No scored checks':checked.filter(r=>r.check.pass===true).length+' of '+checked.filter(r=>r.check.pass!==null).length+' scored checks met')+'</h2><p>'+checked.filter(r=>r.check.pass===false).length+' missed · '+checked.filter(r=>r.check.pass===null).length+' skipped</p></div>'
+ if(step<0&&session.queue.some(d=>d.follow?.fresh)){
+  const checks=results.filter((r,i)=>session.queue[i].follow?.fresh)
+  const coached=results.filter((r,i)=>!session.queue[i].follow?.fresh)
+  recap='<div class=block style="margin:0 0 1rem"><h2>Fresh checks · '+checks.filter(r=>r.check?.pass===true).length+' met</h2><p>'+checks.filter(r=>r.check?.pass===false).length+' missed · '+checks.filter(r=>r.check?.pass==null).length+' skipped</p><p>Coached drills · '+coached.length+' completed, '+coached.filter(r=>r.repeat).length+' flagged</p></div>'
+ }
+ if(done&&session.queue.some(d=>d.key!=='base'))recap+='<p><button id=followLink data-i=target>See follow-ups</button></p>'
+ $('queue').innerHTML=recap+session.queue.map((d,i)=>{
+  const r=results[i],current=i===step
+  const label=r?.check?(r.check.pass===null?'Skipped':r.check.pass?'Target met':'Target missed'):r?(r.repeat?'Target flagged':'No target flag'):current?(activeDrill===i?'In room':'Up next'):'Queued'
+  const tone=r?(r.check?.pass===null?'':r.repeat?'gold':'good'):current?'sky':''
+  const note=r?.check?esc(r.check.why):r?r.calls.map((c,j)=>['Top','Jungle','Mid','Bot','Support'][j]+' '+c.toLowerCase()).join(', '):d.follow?.fresh?'Counts only on the first reveal, with the same players.':d.ruleId&&d.scored?'Missed in '+d.count+' of '+d.scored+' games so far.':d.count?'Seen in '+d.count+' games so far.':''
+  return '<article class="drill '+(current?'current':'')+'"><span class=number>'+(i+1)+'</span><div><h3>'+esc(d.team)+' vs '+esc(d.opponent)+'</h3><small>'+clock(d.sec)+', '+(d.gap>0?'+':'')+d.gap.toLocaleString('en-US')+' gold, dragons '+d.n+'–'+(2-d.n)+(d.seen?', played before':'')+'</small>'+emphasis(d)+'<p>'+esc(d.why)+'</p>'+(current||r?'<strong>'+esc(d.ask)+'</strong>':'')+(note?'<small>'+note+'</small>':'')+'</div><div class=end><span class="cap '+tone+'">'+label+'</span><div class=icons>'+d.icons.map(k=>'<img src="/icons/'+k+'" alt="'+k+'">').join('')+'</div>'+(current?'<button id=start data-i=play class=primary>'+(activeDrill===i?'Back to the room':d.follow?.fresh?'Start fresh check':'Start drill '+(i+1))+'</button>':'')+'</div></article>'
+ }).join('')
+ if($('followLink'))$('followLink').onclick=()=>location.href='/weekly#'+key
+ if(step>=0)$('start').onclick=async()=>{
+  if(activeDrill===step)return location.href='/#'+key
+  const d=session.queue[step],body={round:v.round,action:'launch',practice:session.id,step,scenario:d.id,flip:d.flip}
+  $('start').disabled=true
+  try{
+   try{await api(body)}catch(e){
+    if(e.message!=='Confirm switch')throw e
+    if(!await ask('Replace the current round?','Plans in the room are cleared. Players keep their seats.','Start drill'))return
+    await api({...body,confirmed:true})
+   }
+   location.href='/#'+key
+  }catch(e){error(e)}finally{$('start').disabled=false}
+ }
+}
+function error(e){$('error').textContent=e.message;window.scrollTo(0,0)}
+$('build').onclick=async()=>{
+ if(data.session&&!await ask('Replace this session?','Finished rounds stay in Review. The drills left in this session are dropped.','Build new session'))return
+ $('build').disabled=true;$('error').textContent=''
+ try{render(await api({action:'build',round:data.round,previous:data.session?.id??null,count:+$('count').value,focus:$('focus').value,c9:$('c9').checked}),true)}catch(e){error(e)}finally{$('build').disabled=false}
+}
+window.onpageshow=()=>api().then(render).catch(error)
+</script></html>

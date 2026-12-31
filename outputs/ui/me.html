@@ -1,0 +1,178 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>REPS: My practice</title>
+<link rel=icon href=/ui/favicon.svg type=image/svg+xml><link rel="alternate icon" href=/ui/favicon.png><link rel=apple-touch-icon href=/ui/favicon.png><link rel=stylesheet href=/ui/app.css><link rel=stylesheet href=/ui/icons.css>
+<header class=top></header>
+<div class=page><h1>My practice</h1><p id=period role=status>Loading your drills…</p><p role=alert id=error></p>
+<main hidden id=content>
+<section id=plan style="margin-top:1.6rem"><div class=row><h2>Your next drills</h2><button class="push quiet" id=copy data-i=copy>Copy drill list</button></div><p><strong id=target></strong> <span id=reason></span> <span id=goal></span></p><div class=drills id=drills></div></section>
+<div class="two block"><section class=list><h2>Your fixes</h2><div id=correctionList></div></section>
+<section id=fixes class=list><div class=row><h2>In team games</h2><strong class="muted push" id=fixCount></strong></div><div id=fixList></div></section></div>
+<details class="block list" id=history><summary>History and detailed results</summary>
+<div class=row><label>Week of <select id=date></select></label><button id=refresh data-i=refresh>Refresh</button><span id=range class="push muted"></span></div>
+<div class=stats id=counts></div>
+<div class="two block"><section><div class=row><h2 id=progressTitle></h2><select id=measure class=push aria-label="Measure"><option value=checks>Personal rules met</option><option value=firm>Firm calls</option></select></div><div id=scoreline></div><div id=chart></div><p id=volume></p><small id=legacy></small></section>
+<section><h2>Solo compared with team</h2><p id=priority></p><div id=transferList></div></section></div>
+<div class="two block"><section><h2>Where you and teammates differ</h2><div id=patternsList></div></section><section><h2>Playbook checks</h2><div id=checks></div></section></div></details>
+<details class=help id=profile><summary>Move your history to another seat</summary><p>This seat remembers you. You only need your code if the coach gives you a new seat. Keep it private: with a new invite, it opens your history.</p><div class=row><button id=show data-i=key>Show my code</button><code id=secret hidden></code></div>
+<form id=recover><p>Have a code from an earlier seat?</p><div class=row><input type=password autocomplete=off id=code placeholder="32-character code" aria-label="Your code" required><button data-i=undo>Restore my history</button></div></form></details>
+<details class=help style="margin-top:0"><summary>How results are counted</summary><p>Your routes and scores in solo drills are private. Coaches see your role, what you are working on, and whether a mistake is corrected.</p><p>Two solo misses, or a slip after a pass, put a decision first in your list. Passing after a miss counts as a fix. Two passes in a row in new team games mean the fix is holding.</p><p>Only the first reveal of each new game counts. Repeats, coached drills and skipped checks do not.</p></details>
+</main></div>
+<script src=/ui/shell.js></script>
+<script>
+shell('player','me','')
+const $=id=>document.getElementById(id),key=location.hash.slice(1)
+const esc=x=>String(x).replaceAll('&','&amp;').replaceAll('<','&lt;')
+const date=(d,n=0)=>new Date(Date.parse(d)+86400000*n).toLocaleDateString('en-GB',{timeZone:'UTC',day:'numeric',month:'short',year:'numeric'})
+const calls={contest:'Contest',give:'Concede',wait:'Undecided'}
+let data,seq=0
+function card(label,n,desc){return '<article><strong>'+label+'</strong><b>'+n+'</b><small>'+desc+'</small></article>'}
+function example(e){
+ return '<p>'+esc(e.match)+' · '+esc(e.game)+'<br><small>Week of '+date(e.w)+' · '+e.role+' · You chose '+calls[e.call]+'</small>'+(e.why?'<br>'+esc(e.why):'')+'</p>'
+}
+function pattern(p){
+ return '<details><summary>'+esc(p.title)+'<span class="'+(p.remaining?'gold':'good')+'">'+p.count+' games · '+p.remaining+' still flagged on the latest attempt</span><span>'+p.now+' affected games this week</span></summary>'+p.examples.map(example).join('')+'</details>'
+}
+function check(r){
+ const label=!r.active?'Archived':!r.eligible?'Previous role':r.count>=2?'Repeated miss':r.count?'One miss':r.scored?'Met':'No scored checks'
+ return '<details><summary><strong class="'+(r.count>=2&&r.active?'gold':'sky')+'">'+r.scope+' · '+label+'</strong><span>'+esc(r.title)+'</span>'+r.count+' missed / '+r.scored+' scored · '+r.skips+' skips<span>This week · '+r.nowMiss+' missed / '+r.now+' scored</span></summary>'+(r.examples.map(example).join('')||'<p>No missed checks in this window.</p>')+'</details>'
+}
+function ratio(v){return v.n?Math.round(v.met*100/v.n)+'% · '+v.met+'/'+v.n:'No checks'}
+function change(v,prior){
+ if(!v.n)return 'No scored attempts this week'
+ if(!prior.n)return 'No prior week comparison'
+ const delta=Math.round(100*(v.met/v.n-prior.met/prior.n))
+ return (delta>0?'+':'')+delta+' percentage points vs prior week'
+}
+function progressChart(){
+ const firm=$('measure').value==='firm'
+ const transform=x=>firm?{n:x.games,met:x.firm}:x
+ const series=data.progress.weeks
+ const now=series.at(-1),prior=series.at(-2)
+ $('scoreline').innerHTML=['solo','team'].map(k=>{
+  const a=transform(now[k]),b=transform(prior[k])
+  return '<div><span class=cap>'+(k==='solo'?'Solo':'Team practice')+'</span><h3>'+ratio(a)+'</h3><small>'+change(a,b)+'</small></div>'
+ }).join('')
+ $('chart').innerHTML=series.map(({w,solo,team})=>'<div class=trendRow><small>'+date(w).split(' ').slice(0,2).join(' ')+'</small>'+[solo,team].map((s,i)=>{
+  const a=transform(s)
+  return '<div><span class=bar><i style="width:'+(a.n?100*a.met/a.n:0)+'%;background:'+(i?'#7be4b3':'#83d7ff')+'"></i></span><small>'+(a.n?a.met+'/'+a.n:'N/A')+'</small></div>'
+ }).join('')+'</div>').join('')
+ $('volume').textContent=now.solo.games+' solo games · '+now.solo.retries+' solo retries · '+now.team.games+' team games · '+now.team.retries+' team retries'
+}
+function proofItem(a){
+ return esc(a.game)+' · '+date(a.w)+' week · '+(a.pass?'Met':'Missed')+' · '+esc(a.why)
+}
+function comparison(x){
+ const n=x.tests.length
+ const label=!n?'Awaiting team practice':x.misses?(x.tests[0].pass?'Met on latest team check':x.misses>1?'Repeated in team practice':'Missed in team practice'):'Met in team practice'
+ const note=x.afterPass?x.afterPass+' team '+(x.afterPass===1?'miss':'misses')+' after a solo pass.':x.misses?'The preceding solo check also missed.':''
+ const solo='Solo · '+x.firstMet+'/'+x.soloGames+' first checks met · '+x.soloMet+'/'+x.soloGames+' latest'
+ return '<details><summary><strong class="'+(!n?'sky':x.tests[0].pass?'good':'bad')+'">'+label+(x.active?'':' · Archived')+'</strong><span>'+esc(x.title)+'</span>'+solo+'<span>'+(n?'Team · '+x.misses+' missed / '+n+' later games. '+note:'No scored team check after solo practice.')+'</span></summary>'+
+ '<p>Latest solo · '+proofItem(x.latest)+'</p><p>'+x.corrected+' first misses corrected on retry · '+x.prior+' earlier team checks excluded</p>'+
+ x.tests.map(t=>'<div class=pairCheck><small>Preceding solo · '+proofItem(t.solo)+'</small><p>Team · '+proofItem(t)+'</p><small>'+(t.newGame?'Different game from solo practice':'Previously practiced game')+'</small></div>').join('')+'</details>'
+}
+function renderProgress(d){
+ const p=d.progress
+ $('progressTitle').textContent=d.role+' · Solo and team practice'
+ const now=p.weeks.at(-1)
+ $('measure').value=now.solo.n||now.team.n?'checks':'firm'
+ progressChart()
+ $('transferList').innerHTML=p.comparisons.map(comparison).join('')||'<p>Complete a solo drill, then submit a team plan to compare decisions.</p>'
+ $('legacy').textContent=p.legacy?'Earlier solo attempts have total scores only. Rule comparisons start with newly recorded checks.':''
+ const top=p.comparisons.find(x=>x.active&&x.misses&&!x.tests[0].pass)
+ $('priority').textContent=top?'Review before your next team round · '+top.title:'Expand a decision to compare your calls and endpoints.'
+}
+$('measure').onchange=progressChart
+
+function renderCorrections(d){
+ const stamp=at=>new Date(at).toLocaleString('en-GB',{timeZone:d.zone,day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})
+ const line=x=>'<p><b class="'+(x.pass===null?'gold':x.pass?'good':'bad')+'">'+esc(x.status||(x.pass?'Met':'Missed'))+'</b> · '+stamp(x.at)+' · GRID '+esc(x.game)+'<br>'+esc(x.why)+'</p>'
+ $('correctionList').innerHTML=d.corrections.map(r=>{
+  const missed=r.tests.filter(t=>!t.pass).length
+  const action=!r.active?'Archived':r.slots.length?'Solo priority · Drill '+r.slots.join(', '):r.route==='solo'?'Solo priority · Waiting for a slot':r.route==='team'?'Team drill recommended':r.fixedAt&&!r.tests.length?'Next step · Fresh team check':''
+  const score=r.tests.length?' · '+(r.tests.length-missed)+'/'+r.tests.length+' met':''
+  const status=r.history.find(x=>typeof x.pass==='boolean')
+  const tone=pass=>pass===undefined?'gold':pass?'good':'bad'
+  return '<details><summary>'+esc(r.title)+(r.active?'':' · Archived')+
+   '<span class="'+tone(status?.pass)+'">'+r.solo+' · '+r.misses+' misses · '+r.corrections+' corrections · '+r.returns+' returns</span>'+
+   '<span class="'+tone(r.tests[0]?.pass)+'">'+r.team+score+'</span>'+(action?'<span class=sky>'+action+'</span>':'')+'</summary>'+
+   '<h3>Targeted solo attempts</h3>'+r.history.map(line).join('')+
+   (r.fixedAt?'<h3>Team games since '+stamp(r.fixedAt)+'</h3>'+(r.tests.map(line).join('')||'<p>No eligible team game yet.</p>'):'')+'</details>'
+ }).join('')||'<p>Finish a drill to see whether it sticks.</p>'
+}
+function renderFixes(d){
+ const active=d.follow.filter(r=>!r.paused)
+ const held=active.filter(r=>r.status==='Holding').length
+ const returned=active.filter(r=>r.status==='Returned').length
+ $('fixCount').textContent=active.length?held+' holding · '+returned+' returned · '+(active.length-held-returned)+' to verify':''
+ $('fixList').innerHTML=d.follow.map(r=>{
+  const tone=r.paused?'':r.status==='Holding'?'good':r.status==='Returned'?'bad':'gold'
+  const action=r.paused||(r.slots.length?'Solo slots '+r.slots.join(', '):r.status==='Holding'?'Keep using the same cue.':'Awaiting another team check.')
+  const last=r.tests.at(-1)
+  const detail=last?'Latest · '+(last.pass?'Met':'Missed')+' · '+esc(last.why):'No eligible fresh game yet.'
+  return '<details><summary><strong class="'+tone+'">'+r.scope+' · '+r.status+'</strong> · '+esc(r.title)+
+   '<span>'+detail+'</span><span>'+action+'</span></summary><p>Drills from '+date(r.start)+' · '+r.practiceMet+'/'+r.practiceN+' coached checks met · '+(r.tests.length-r.misses)+'/'+r.tests.length+' fresh checks met</p>'+
+   r.tests.map(t=>'<p><b class="'+(t.pass?'good':'bad')+'">'+(t.pass?'Met':'Missed')+'</b> · GRID '+esc(t.game)+' · '+esc(t.why)+'</p>').join('')+'</details>'
+ }).join('')||'<p>No team drills for your role yet.</p>'
+}
+function render(d){
+ renderFixes(d)
+ renderCorrections(d)
+ data=d
+ renderProgress(d)
+ $('date').replaceChildren()
+ for(let w=d.today;w>=d.oldest;w=new Date(Date.parse(w)-604800000).toISOString().slice(0,10))$('date').add(new Option(date(w)+(w===d.today?', current':''),w))
+ $('date').value=d.week
+ $('period').textContent=d.total||d.soloTotal?(d.week===d.today?'':'Results up to the week of '+date(d.week)+'.'):'Solo drills for your role. Start with the first one.'
+ shell('player','me',d.role)
+ $('recover').hidden=!d.canRestore
+ if(d.week!==d.today)$('history').open=true
+ const own=d.results.filter(r=>r.scope==='Personal'&&r.now)
+ $('counts').innerHTML=card('Team games',d.games,d.rounds+' completed reveals')+card('Firm team calls',d.games?d.firm+' of '+d.games:'–','Latest attempt per game')+
+ card('Team drill misses',own.length?own.reduce((n,r)=>n+r.nowMiss,0):'–','Of '+own.reduce((n,r)=>n+r.now,0)+' checks this week')+card('Repeat patterns',d.patterns.length,'Eight-week window')
+ $('range').textContent=date(d.week,-49)+' to '+date(d.week,6)
+ $('patternsList').innerHTML=d.patterns.map(pattern).join('')||'<p>No recurring disagreement across different games yet.</p>'
+ $('checks').innerHTML=d.results.map(check).join('')||'<p>No playbook checks recorded for you in these weeks.</p>'
+ for(const k of ['target','reason','goal'])$(k).textContent=d[k]?d[k].replace(/[.]?$/,'.'):''
+ $('drills').innerHTML=d.queue.map((q,i)=>'<div class="drill'+(i===d.queue.findIndex(x=>!x.soloCount)?' current':'')+'"><h3>'+esc(q.team)+' vs '+esc(q.opponent)+'</h3><small>You play '+esc(q.champion)+', '+q.clock+'</small><p>'+esc(q.why)+'</p><strong>'+esc(q.ask)+'</strong><button'+(i===d.queue.findIndex(x=>!x.soloCount)?' class=primary':'')+' data-i='+(q.soloCount?'again':'play')+' data-start="'+i+'">'+(q.soloCount?'Practice again (done '+q.soloCount+')':'Start drill '+(i+1))+'</button></div>').join('')
+ $('copy').disabled=!d.queue.length
+ $('copy').textContent='Copy drill list';$('content').hidden=false
+}
+async function api(path,body){
+ const r=await fetch(path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+key},body:body&&JSON.stringify(body)})
+ const v=await r.json()
+ if(!r.ok)throw Error(v)
+ return v
+}
+function hideCode(){
+ $('secret').textContent='';$('secret').hidden=true;$('show').textContent='Show my code';$('code').value=''
+}
+function fail(e){$('error').textContent=e.message;$('error').scrollIntoView({block:'nearest'})}
+async function load(){
+ const n=++seq
+ hideCode();$('error').textContent='';$('content').hidden=true
+ try{const v=await api('/my-report?week='+encodeURIComponent($('date').value||new URLSearchParams(location.search).get('week')||''));if(n===seq)render(v)}
+ catch(e){if(n===seq){$('period').textContent='Open My practice from your player link.';fail(e)}}
+}
+$('profile').ontoggle=()=>{if(!$('profile').open)hideCode()}
+$('show').onclick=async()=>{
+ if(!$('secret').hidden)return hideCode()
+ try{const secret=await api('/my-code');if(!document.hidden&&$('profile').open){$('secret').textContent=secret;$('secret').hidden=false;$('show').textContent='Hide code'}}catch(e){fail(e)}
+}
+$('recover').onsubmit=async e=>{
+ e.preventDefault()
+ try{await api('/state',{round:data.round,action:'restoreProfile',code:$('code').value.trim().toLowerCase()});$('date').value='';await load()}catch(err){fail(err)}
+}
+$('drills').onclick=e=>{
+ const i=e.target.dataset.start
+ if(i===undefined)return
+ const q=data.queue[i]
+ location.href='/solo?'+new URLSearchParams({week:data.week,index:i,game:q.game,team:q.team})+'#'+key
+}
+$('copy').onclick=async()=>{
+ const text=['REPS drills, '+data.role,...data.queue.map(q=>q.target+' · '+q.reason+' '+q.why+' GRID '+q.game+' · '+q.clock+' · '+q.team+' vs '+q.opponent+' · Train as '+q.team)].join('\n')
+ $('copy').textContent=await copyText(text)?'Copied':'Could not copy'
+}
+$('date').onchange=$('refresh').onclick=load
+window.onpageshow=load
+window.onpagehide=()=>{seq++;hideCode();$('content').hidden=true}
+document.onvisibilitychange=()=>{if(document.hidden)hideCode();else load()}
+</script></html>

@@ -1,0 +1,116 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>REPS: Playbook</title>
+<link rel=icon href=/ui/favicon.svg type=image/svg+xml><link rel="alternate icon" href=/ui/favicon.png><link rel=apple-touch-icon href=/ui/favicon.png><link rel=stylesheet href=/ui/app.css><link rel=stylesheet href=/ui/icons.css>
+<header class=top></header>
+<div class=page><h1>Team playbook</h1><p class=lede>Agreements the team has made. Confirmed rules are checked from the next round, and players see them before they lock.</p>
+<p id=message role=alert></p>
+<main id=app hidden class="split wide"><section><div class=row><h2>Rules</h2><span class="push muted" id=counts></span></div>
+<div id=empty hidden><p>No rules yet. Draft one the team can agree on.</p></div><div id=list class=list></div><details id=past hidden class=help><summary>Archived rules</summary><div id=archived class=list></div></details></section>
+<form id=editor class="scenario form"><h2>Draft a rule</h2><label for=source>Start from</label><select id=source></select>
+<label for=context>When to check</label><select id=context><option value=any>Every drill</option><option value=close>Within 1,000 gold</option><option value=ahead>Ahead in gold</option><option value=behind>Behind in gold</option><option value=tied>Dragons 1–1</option><option value=lead>Dragons 2–0</option><option value=trail>Dragons 0–2</option></select>
+<label for=type>What should happen</label><select id=type><option value=team>Five matching calls</option><option value=agree>Two matching calls</option><option value=firm>Make a firm call</option><option value=contest>Call contest</option><option value=give>Call concede</option><option value=gap>Stay together</option><option value=pit>Cover dragon with one role</option><option value=cover>Cover dragon with any role</option></select>
+<div class=row><div id=first><label for=a>Role</label><select id=a></select></div><div id=second><label for=b>Partner</label><select id=b></select></div></div>
+<div id=space><div class=row><div><label for=radius>Within (units)</label><select id=radius><option>1000</option><option>1500</option><option selected>2000</option><option>2500</option><option>3000</option></select></div><div><label for=trigger>Only check when</label><select id=trigger></select></div></div></div>
+<label for=note>Cue players will see (optional)</label><input id=note maxlength=160 placeholder="Who makes the final call?">
+<div id=preview></div><button class=primary id=save data-i=draft>Save draft</button></form></main></div>
+<script src=/ui/shell.js></script>
+<script>
+shell('coach','playbook','Coach')
+const $=id=>document.getElementById(id),roles=['Top','Jungle','Mid','Bot','Support'],key=location.hash.slice(1)
+function ruleText(r){
+ const a=roles[r.a],b=roles[r.b]
+ const contexts={any:'Every drill',ahead:'Ahead in gold',behind:'Behind in gold',close:'Within 1,000 gold',tied:'Dragons 1 : 1',lead:'Dragons 2 : 0',trail:'Dragons 0 : 2'}
+ const check={
+  agree:a+' and '+b+' choose the same firm call',
+  firm:a+' chooses contest or concede',
+  team:'All five choose the same firm call',
+  contest:a+' calls contest',give:a+' calls concede',
+  gap:a+' and '+b+' finish within '+r.radius+' units of each other',
+  pit:a+' finishes within '+r.radius+' units of dragon',
+  cover:'At least one role finishes within '+r.radius+' units of dragon'
+ }
+ return contexts[r.context]+(r.trigger===-1?'':' · If '+roles[r.trigger]+' calls contest')+' · '+check[r.type]
+}
+
+let data,requested=new URLSearchParams(location.search).get('pattern')
+const esc=t=>String(t).replaceAll('&','&amp;').replaceAll('<','&lt;')
+const pair=t=>['gap','agree'].includes(t),spatial=t=>['gap','pit','cover'].includes(t)
+for(const id of ['a','b','trigger']){
+ if(id==='trigger')$(id).add(new Option('Always',-1))
+ roles.forEach((r,i)=>$(id).add(new Option(r+(id==='trigger'?' contests':''),i)))
+}
+function fields(){
+ const type=$('type').value
+ return {type,a:+$('a').value,b:+$('b').value,context:$('context').value,radius:+$('radius').value,trigger:spatial(type)?+$('trigger').value:-1,note:$('note').value,source:$('source').value}
+}
+function preview(){
+ const r=fields()
+ $('first').hidden=['team','cover'].includes(r.type);$('second').hidden=!pair(r.type);$('space').hidden=!spatial(r.type)
+ const invalid=pair(r.type)&&r.a===r.b
+ $('preview').textContent=invalid?'Choose two different roles.':ruleText(r)
+ $('save').disabled=invalid
+}
+function suggest(){
+ const [kind,ids='']=$('source').value.split(':')
+ $('type').value=({call:'agree',gap:'gap',pit:'cover',wait:'firm'})[kind]||'team'
+ $('a').value=ids[0]||'0';$('b').value=ids[1]||'1';$('trigger').value=kind==='pit'?'1':'-1'
+ preview()
+}
+$('source').onchange=suggest;$('editor').oninput=preview
+function card(r){
+ const rows=data.checks.flatMap(c=>c.rules.filter(x=>x.id===r.id).map(x=>({...c,...x}))).reverse()
+ const n=rows.filter(x=>x.pass!==null).length,met=rows.filter(x=>x.pass).length
+ const target=data.targets?.find(t=>t.rule.id===r.id)
+ const source=r.source?$('source').querySelector('option[value="'+r.source+'"]')?.textContent.split(' (')[0]||label(r.source):'Custom rule'
+ return '<article class=rulecard><span class="cap '+(r.status==='active'?'good':'gold')+'">'+({active:'Agreed',draft:'Draft',archived:'Archived'})[r.status]+'</span><h3>'+esc(r.text)+'</h3>'+(r.note?'<p>'+esc(r.note)+'</p>':'')+
+ (r.status==='draft'?'<p>Read it out to all five players before confirming.</p>':'<strong>'+(n?Math.round(100*met/n)+'% met, '+met+' of '+n+' checks':'Not checked yet')+'</strong>'+(rows.length-n?', '+(rows.length-n)+' skipped':''))+
+ (target?.scored?'<p>Latest attempts: missed in '+target.count+' of '+target.scored+' games over eight weeks.</p>':'')+
+ (rows.length?'<details><summary>Review checks</summary>'+rows.map(x=>'<p><b class="'+(x.pass===null?'':x.pass?'good':'gold')+'">'+(x.pass===null?'Skipped':x.pass?'Met':'Missed')+'</b> · '+esc(x.teams.join(' vs '))+' · '+esc(x.scene.split('/')[0])+' · '+new Date(x.at).toLocaleString()+'<br>'+esc(x.why)+'</p>').join('')+'</details>':'')+
+ '<div class=row style="margin-top:14px">'+(r.status==='draft'?'<button class=primary data-i=agree data-act=agreeRule data-id="'+r.id+'">The team agrees</button>':'')+
+ (target?'<button data-i=practice data-act=practice data-id="'+r.id+'">'+'Practice this</button>':'')+
+ '<button data-i=edit data-act=copy data-id="'+r.id+'">Edit a copy</button>'+(r.status==='archived'?'':'<button class=push data-i=archive data-act=archiveRule data-id="'+r.id+'">Archive</button>')+'</div></article>'
+}
+function label(key){
+ const [kind,ids='']=key.split(':')
+ return ([...ids].map(i=>roles[i]).join(' / ')+' '+({gap:'spacing',call:'opposing calls',wait:'undecided',pit:'Dragon coverage'})[kind]).trim()
+}
+function selectSource(value){
+ if(value&&![...$('source').options].some(o=>o.value===value))$('source').add(new Option(label(value),value))
+ $('source').value=value||''
+}
+function render(v){
+ data=v;$('app').hidden=false
+ const previous=$('source').value
+ $('source').replaceChildren(new Option('Custom rule',''))
+ for(const t of v.topics)$('source').add(new Option(t.title+' ('+t.count+' games)',t.key))
+ if(requested!==null){
+  selectSource(/^(pit|wait:[0-4]|(call|gap):[0-4]{2})$/.test(requested)?requested:'');requested=null;suggest()
+ }else if(!previous&&!$('preview').textContent)suggest()
+ else selectSource(previous)
+ const current=v.rules.filter(r=>r.status!=='archived').reverse(),past=v.rules.filter(r=>r.status==='archived').reverse()
+ $('counts').textContent=current.filter(r=>r.status==='active').length+' agreed, '+current.filter(r=>r.status==='draft').length+' drafts'
+ $('empty').hidden=current.length>0;$('list').innerHTML=current.map(card).join('');$('archived').innerHTML=past.map(card).join('');$('past').hidden=!past.length
+}
+async function request(body){
+ $('message').textContent=''
+ try{
+  const response=await fetch(body?'/state':'/rules',{headers:{Authorization:'Bearer '+key},method:body?'POST':'GET',body:body&&JSON.stringify({...body,round:data.round})})
+  const v=await response.json();if(!response.ok)throw Error(v)
+  render(v)
+  if(body){$('message').textContent=body.action==='draft'?'Draft saved. Review the wording with your team.':'Saved. Changes apply from the next round.';$('message').style.color='#6fdba6';$('message').scrollIntoView({block:'nearest'})}
+ }catch(e){$('message').textContent=e.message;$('message').style.color='#ff8a78';$('message').scrollIntoView({block:'nearest'})}
+}
+$('editor').onsubmit=e=>{e.preventDefault();request({action:'draft',...fields()})}
+$('app').onclick=async e=>{
+ const {act,id}=e.target.dataset
+ if(!act)return
+ const r=data.rules.find(x=>x.id===id)
+ if(act==='practice'){location.href='/planner?rule='+id+location.hash;return}
+ if(act==='copy'){
+  selectSource(r.source)
+  for(const k of ['type','context','a','b','trigger','radius','note'])$(k).value=r[k]
+  preview();$('editor').scrollIntoView({block:'start'});return
+ }
+ if(await(act==='agreeRule'?ask('Has the whole team agreed?',r.text+'. Checks start next round.','Yes, start checking'):ask('Archive this rule?','Checks stop. Past results are kept.','Archive rule')))request({action:act,rule:id,from:r.status,confirmed:true})
+}
+window.onpageshow=()=>request()
+</script></html>

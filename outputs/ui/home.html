@@ -1,0 +1,71 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>REPS</title>
+<meta name=description content="Match rehearsal for League of Legends teams. Scout, draft, then find out whether five players have the same plan.">
+<link rel=icon href=/ui/favicon.svg type=image/svg+xml><link rel="alternate icon" href=/ui/favicon.png><link rel=apple-touch-icon href=/ui/favicon.png><link rel=stylesheet href=/ui/app.css><link rel=stylesheet href=/ui/icons.css>
+<header class=top><b>REPS</b></header>
+<main class=home>
+<section id=match class=nextmatch hidden><div><h2 id=matchTitle></h2><p id=matchText></p></div><div class=row id=matchGo></div></section>
+<section class=hero>
+ <div class=pitch>
+  <h1>Would your team make the same call?</h1>
+  <p class=lede>REPS takes a League of Legends draft from first ban to a rehearsed plan. All five players plan the same fight alone, then see every plan at once.</p>
+  <div class=try aria-live=polite>
+   <h2 id=askTitle>You’re the Jungle. Dragon spawns in 30 seconds.</h2>
+   <p id=askText>Pick a call to see what the other four planned.</p>
+   <div class=row id=calls><button data-call=contest data-i=contest>Contest dragon</button><button data-call=give data-i=give>Concede it</button></div>
+   <div class=callline id=split hidden></div>
+   <button id=other class=quiet data-i=again hidden>Try the other call</button>
+  </div>
+  <div class=start></div>
+ </div>
+ <figure class=rift><svg viewBox="0 0 1200 1200" role=img aria-labelledby=riftName><title id=riftName>Map of the Rift with five teammates and the dragon pit</title><image href=/map.png width=1200 height=1200 /><g id=pit><circle cx=804 cy=823 r=66 /><text x=804 y=831>DRAGON</text></g><g id=routes></g><g id=five></g></svg><figcaption>An example round. In REPS, every fight comes from a real pro game.</figcaption></figure>
+</section>
+<section class=steps>
+ <h2>From the first ban to the stage</h2>
+ <article><div><h3>See where they stand</h3><p>Pick an opponent and see their habits as counts from recent games: what they ban, which objectives they take, and where each player is when the fight starts.</p></div><img src=/ui/shots/scout.jpg width=1160 height=620 loading=lazy alt="Heatmap of LYON’s positions as the third dragon spawned, with a count for each player"></article>
+ <article><div><h3>Draft the whole series</h3><p>Take a champion away and see what that player really played without it. Fearless rules are built in, so you also see what each player has left for later games.</p></div><img src=/ui/shots/draft.jpg width=1160 height=520 loading=lazy alt="Champions each Cloud9 and LYON player has left for game 2"></article>
+ <article><div><h3>Rehearse it until you agree</h3><p>REPS finds real pro fights with champions close to your draft. Players commit alone, reveal together, talk, and run it again. Then you watch what the pros did.</p></div><img src=/ui/shots/rerun.jpg width=1280 height=800 loading=lazy alt="A Baron rehearsal after a rerun: four of five agreed last time, all five agree now"></article>
+ <article><div><h3>Take one sheet to the team room</h3><p>Their habits, your drafts, what the team settled and what’s still open. Print it or copy it as text.</p></div><img src=/ui/shots/brief.jpg width=730 height=468 loading=lazy alt="Printed match brief for Cloud9 against LYON"></article>
+</section>
+<section class=honest><h2>It won’t tell you who wins</h2><p>There’s no win prediction in REPS, and no verdict on the right call. It shows where your five plans disagree, while there’s still time to talk about it.</p><div class=start></div></section>
+<footer><p>Match data by GRID. REPS isn’t endorsed by Riot Games and doesn’t reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. Riot Games, and all associated properties are trademarks or registered trademarks of Riot Games, Inc.</p><p>REPS is an independent project. It isn’t made or endorsed by Cloud9, LYON, JetBrains or GRID.</p></footer>
+</main>
+<script src=/ui/shell.js></script><script src=/ui/prep.js></script>
+<script type=module>
+import {picks} from '/ui/draft-rules.mjs'
+import {settle,threads} from '/ui/runs.mjs'
+// The example round is made up. Points are board pixels, like the real room.
+const four={Top:{icon:'Rumble',color:'#7ddaff',call:'give',path:[[250,165],[150,215],[112,330],[110,470]]},Mid:{icon:'Orianna',color:'#d6a4ff',call:'give',path:[[640,560],[560,640],[455,742]]},Bot:{icon:'Jhin',color:'#ffcb66',call:'give',path:[[1068,930],[1085,760],[1085,590]]},Support:{icon:'Nautilus',color:'#53ead5',call:'contest',path:[[690,690],[740,745],[790,775]]}}
+const you={contest:[[905,600],[880,700],[850,790]],give:[[905,600],[800,480],[690,350]]}
+const names=['Top','Jungle','Mid','Bot','Support'],color=n=>four[n]?.color||'#a0ed88',icon=n=>four[n]?.icon||'Vi',word={contest:'contest',give:'concede'}
+$('five').innerHTML=names.map(n=>{const [x,y]=(four[n]?.path||you.give)[0];return '<g><circle cx='+x+' cy='+y+' r=44 fill="'+color(n)+'" /><clipPath id=c'+n+'><circle cx='+x+' cy='+y+' r=37 /></clipPath><image href=/icons/'+icon(n)+' x='+(x-37)+' y='+(y-37)+' width=74 height=74 clip-path=url(#c'+n+') /><text x='+x+' y='+(y+76)+'>'+(n==='Jungle'?'You':n)+'</text></g>'}).join('')
+function reveal(mine){
+ const plan=n=>n==='Jungle'?{call:mine,path:you[mine]}:four[n],side=c=>names.filter(n=>plan(n).call===c)
+ $('routes').innerHTML=names.map(n=>{
+  const p=plan(n).path,b=p.at(-1),a=p.at(-2),turn=Math.atan2(b[1]-a[1],b[0]-a[0])*180/Math.PI,d='M'+p.map(q=>q.join(' ')).join('L')
+  return '<g style="--c:'+color(n)+'"><path class=under d="'+d+'" pathLength=1 /><path d="'+d+'" pathLength=1 /><path class=tip d="M-26 -17L0 0L-26 17" transform="translate('+b+') rotate('+turn+')" /></g>'
+ }).join('')
+ $('split').innerHTML=['contest','give'].map(c=>'<div class="side '+c+'" style="flex:'+side(c).length+'"><span data-i='+c+'>'+(c==='contest'?'Contest':'Concede')+'</span><div>'+side(c).map(n=>'<figure style="--c:'+color(n)+'"><img alt="" src="/icons/'+icon(n)+'">'+(n==='Jungle'?'You':n)+'</figure>').join('')+'</div></div>').join('')
+ $('askTitle').textContent=mine==='contest'?'Three of your team aren’t coming.':'Your Support went in alone.'
+ $('askText').textContent=mine==='contest'?'Only Support planned to fight with you. Better to learn that today than on stage.':'You conceded with the others, but Support never heard the call. Better to learn that today than on stage.'
+ $('calls').hidden=true;$('split').hidden=$('other').hidden=false
+ $('other').onclick=()=>{reveal(mine==='contest'?'give':'contest')}
+}
+$('calls').onclick=e=>{const c=e.target.closest('button')?.dataset.call;if(c){reveal(c);$('other').focus({preventScroll:true})}}
+
+// One page, three visitors: someone new to the demo, a player with a seat, a coach with a plan.
+const go=(path,label,icon,main)=>'<a class="button'+(main?' primary':'')+'" data-i='+icon+' href="'+path+(path.includes('#')?'':'#'+key)+'">'+label+'</a>'
+const starts=html=>document.querySelectorAll('.start').forEach(x=>x.innerHTML=html)
+async function begin(){
+ if(!/^[a-f0-9]{48}$/.test(key))return starts(document.documentElement.dataset.demo!==undefined?'<form method=post action=/demo><button class=primary data-i=play>Open a demo room</button></form><small>Private, no account, and you can play it alone.</small>':'<p>To start, open REPS with your private link.</p>')
+ let data
+ try{const {id}=await api('state');if(id>=0){shell('player','home',names[id]);return starts(go('/','Go to the room','room',true))}shell('coach','home','Coach');data=await api('draft-data')}catch(e){return starts('<p role=alert>'+esc(e.message)+'</p>')}
+ const plan=data.plan
+ if(!plan)return starts(go('/scout','Scout an opponent','show',true)+go('/','Open the room','room'))
+ const drafted=plan.games.filter(g=>picks(g,0).length===5).length,list=threads(plan.runs),open=list.filter(t=>settle(t.last).length).length
+ $('match').hidden=false;$('matchTitle').textContent='Next match: Cloud9 vs '+data.name
+ $('matchText').textContent=drafted+' of '+plural(plan.games.length,'game')+' drafted. '+(!list.length?'Nothing rehearsed yet.':open?plural(open,'rehearsed moment')+' still to settle.':'Every rehearsed moment is settled.')
+ $('matchGo').innerHTML=(drafted?go('/rehearse','Rehearse','play',true)+go('/draft','Draft board','draft')+go('/brief','Match brief','playbook'):go('/draft','Start the draft','draft',true)+go('/scout','Opponent','show'))
+ starts('')
+}
+begin()
+</script></html>
